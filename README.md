@@ -31,6 +31,8 @@ selected: billing,notification,user
 
 ## Install
 
+Requires Go **1.26.10 or newer**. CI tests Go 1.26.10, the latest 1.26.x and the latest 1.27.x.
+
 ```bash
 go install github.com/awbuana/featuretag/cmd/featuretag@latest   # CLI
 go get github.com/awbuana/featuretag                             # library
