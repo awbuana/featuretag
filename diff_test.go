@@ -145,6 +145,18 @@ func TestLoadOptions(t *testing.T) {
 		t.Error("a named config file that does not exist should be an error")
 	}
 
+	if known, err := (Options{}).knownFeatures(dir); known != nil || err != nil {
+		t.Errorf("no features file should allow every tag: %v, %v", known, err)
+	}
+	if _, err := (Options{FeaturesFile: "features.txt"}).knownFeatures(dir); err == nil {
+		t.Error("a named features file that does not exist should be an error")
+	}
+	write("features.txt", "# tags\nbilling\n\nuser\n")
+	known, err := (Options{FeaturesFile: "features.txt"}).knownFeatures(dir)
+	if err != nil || !reflect.DeepEqual(known, map[string]bool{"billing": true, "user": true}) {
+		t.Errorf("features file: got %v, %v", known, err)
+	}
+
 	write(ConfigFile, "# only comments\n")
 	if _, err := LoadOptions(dir, ""); err != nil {
 		t.Errorf("empty config: %v", err)

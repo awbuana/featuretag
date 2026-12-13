@@ -15,7 +15,10 @@ all_on:
   - go.sum
   - store/pg/migrations/
 
-# features_file: features.txt   # known tags (default)
+# Only these tags are allowed; a typo such as "paymnet" fails lint and select.
+# Leave it out to allow any tag.
+features_file: features.txt
+
 # algo: vta                     # or cha
 # fail_open: true
 # ignore: []

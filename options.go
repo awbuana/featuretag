@@ -1,6 +1,7 @@
 package testscope
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,10 @@ type Options struct {
 	// Patterns are the packages to load, as for "go list".
 	Patterns []string
 
-	// FeaturesFile lists the known feature tags, one per line ("#" starts a
-	// comment). Directives naming any other tag are errors. An empty name
-	// or a missing file skips the check.
+	// FeaturesFile, relative to Dir, lists the allowed feature tags, one per
+	// line ("#" starts a comment); directives naming any other tag are then
+	// errors. Empty (the default) allows every tag. A file that is named but
+	// missing is an error, so a wrong path cannot silently turn the check off.
 	FeaturesFile string
 
 	// Algo is the call graph algorithm. "vta" follows which concrete types
@@ -46,16 +48,15 @@ type Options struct {
 }
 
 // DefaultOptions analyzes the module in the current directory with VTA,
-// treats go.mod, go.sum and .proto changes as affecting every feature, and
-// fails open.
+// allows any feature tag, treats go.mod, go.sum and .proto changes as
+// affecting every feature, and fails open.
 func DefaultOptions() Options {
 	return Options{
-		Dir:          ".",
-		Patterns:     []string{"./..."},
-		FeaturesFile: "features.txt",
-		Algo:         "vta",
-		AllOn:        []string{"go.mod", "go.sum", "*.proto"},
-		FailOpen:     true,
+		Dir:      ".",
+		Patterns: []string{"./..."},
+		Algo:     "vta",
+		AllOn:    []string{"go.mod", "go.sum", "*.proto"},
+		FailOpen: true,
 	}
 }
 
@@ -72,11 +73,8 @@ func (o Options) knownFeatures(dir string) (map[string]bool, error) {
 		return nil, nil
 	}
 	data, err := os.ReadFile(filepath.Join(dir, o.FeaturesFile))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("features file: %w", err)
 	}
 	known := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {

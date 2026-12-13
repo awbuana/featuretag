@@ -43,7 +43,8 @@ func (s *BillingServer) PayInvoice(ctx context.Context, req *PayInvoiceRequest) 
 - **`//ci:feature all`** is optional. Use it on shared code whose real blast radius is wider than
   its call graph, such as a transaction helper or connection settings. Any change that reaches it
   selects every suite.
-- **Known tags.** List every tag in a `features.txt` in the module root. Unknown tags are errors.
+- **Any tag works by default.** To catch typos, list the allowed tags in a file and set
+  `features_file`. Then any other tag is an error.
 
 ## CLI
 
@@ -73,8 +74,10 @@ entry_pkgs:
 # Changed paths that select every feature.
 all_on: [go.mod, go.sum, store/pg/migrations/]
 
+# Only these tags are allowed (one per line). Leave it out to allow any tag.
+features_file: features.txt
+
 # ignore: [docs/]
-# features_file: features.txt
 # algo: vta              # or cha
 # fail_open: true
 ```
@@ -102,7 +105,7 @@ another file. In Go, `testscope.LoadOptions(dir, "")` gives you the same merged 
 | `--ignore` | | Changed paths that select nothing. |
 | `--algo` | `vta` | `vta` follows which types flow into each interface. `cha` links every implementation: more edges, never fewer. |
 | `--fail-open` | `true` | Select `all` when a changed function reaches no annotated entry point. |
-| `--features` | `features.txt` | Known tags. A missing file skips the check. |
+| `--features` | | File of allowed tags. If it's unset, any tag is allowed. |
 
 ## Library
 
