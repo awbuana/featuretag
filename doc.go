@@ -1,4 +1,5 @@
-// Package featuretag selects which feature test suites a code change needs.
+// Package featuretag reports which product features a code change affects,
+// with the entry points and Jira tickets behind them.
 //
 // Annotate each entry point (RPC handler, message consumer, cron job) with a
 // directive in its doc comment, in the style of golangci-lint's //nolint:

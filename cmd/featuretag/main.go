@@ -1,4 +1,4 @@
-// Command featuretag prints the feature test suites a change needs, and checks
+// Command featuretag prints the features a change affects, and checks
 // that every entry point carries a //featuretag: annotation.
 //
 //	go install github.com/awbuana/featuretag/cmd/featuretag@latest

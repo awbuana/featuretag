@@ -1,22 +1,31 @@
 # featuretag
 
-Run only the e2e suites a change can affect, even when the change sits deep in the store layer.
+Find out which product features a Go change affects, even when the change sits deep in the store
+layer.
 
-Annotate your entry points (RPC handlers, consumers, cron jobs) with `//featuretag:<tags>`.
-`featuretag` then does the following:
+Annotate your entry points (RPC handlers, consumers, cron jobs) with `//featuretag:<tags>`. You can
+also name the Jira tickets behind each one. `featuretag` then does the following:
 
 1. Maps a git diff to the Go functions it touches.
-2. Walks the call graph **backwards**, through interface calls, until it reaches the annotated
-   entry points.
-3. Prints the union of their tags.
+2. Walks the call graph backwards, through interface calls, until it reaches the annotated entry points.
+3. Reports the affected features, with their entry points and Jira tickets.
 
 The code in between (services, stores, helpers) needs no annotation.
 
+Use the result to:
+
+- **Test what matters.** Run only the suites for the affected features: e2e, integration, or any
+  suite you can gate by tag.
+- **Review with context.** Show reviewers and QA which features and tickets a change touches, for
+  example in the CI job summary.
+- **Trace requirements.** Link Jira tickets to the code that implements them, and use `lint` to
+  require a ticket on every entry point.
+
 ```
 store/pg.(*DB).GetUser changed
-  [billing]      grpc.(*BillingServer).CreateInvoice  → service.(*BillingService).Issue → store/pg.(*DB).GetUser
-  [notification] worker.(*InvoicePaidConsumer).Handle → service.(*Notifier).InvoicePaid → store/pg.(*DB).GetUser
-  [user]         grpc.(*UserServer).GetUser           → service.(*UserService).Get    → store/pg.(*DB).GetUser
+  [billing]      (BILL-201) grpc.(*BillingServer).CreateInvoice  → service.(*BillingService).Issue → store/pg.(*DB).GetUser
+  [notification] (NOTIF-7)  worker.(*InvoicePaidConsumer).Handle → service.(*Notifier).InvoicePaid → store/pg.(*DB).GetUser
+  [user]         (USER-11)  grpc.(*UserServer).GetUser           → service.(*UserService).Get    → store/pg.(*DB).GetUser
 selected: billing,notification,user
 ```
 
