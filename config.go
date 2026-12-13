@@ -25,6 +25,9 @@ type fileConfig struct {
 	Ignore       []string `yaml:"ignore"`
 	FailOpen     *bool    `yaml:"fail_open"`
 	EntryPkgs    []string `yaml:"entry_pkgs"`
+	Jira         struct {
+		RequireTicket *bool `yaml:"require_ticket"`
+	} `yaml:"jira"`
 }
 
 // LoadOptions returns DefaultOptions for the module in dir, overridden by its
@@ -34,6 +37,8 @@ type fileConfig struct {
 //	# .featuretag.yml
 //	entry_pkgs: [grpc/..., worker]
 //	all_on: [go.mod, go.sum, store/pg/migrations/]
+//	jira:
+//	  require_ticket: true
 func LoadOptions(dir, file string) (Options, error) {
 	o := DefaultOptions()
 	o.Dir = dir
@@ -75,6 +80,9 @@ func LoadOptions(dir, file string) (Options, error) {
 	}
 	if c.EntryPkgs != nil {
 		o.EntryPkgs = c.EntryPkgs
+	}
+	if c.Jira.RequireTicket != nil {
+		o.RequireTicket = *c.Jira.RequireTicket
 	}
 	return o, nil
 }

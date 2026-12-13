@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -138,5 +139,105 @@ func TestLintEntryPkgPatterns(t *testing.T) {
 		if report.EntryPoints != c.entries || len(report.Problems) != c.missing {
 			t.Errorf("%v: %d entry points, %d problems; want %d, %d", c.pkgs, report.EntryPoints, len(report.Problems), c.entries, c.missing)
 		}
+	}
+}
+
+func TestSelectTickets(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads and analyzes the example module")
+	}
+	// GetUser is reached from three features through four entry points.
+	sel, err := Select(exampleOptions(t), changeLine(t, "store/pg/user.go", "SELECT id, email, name FROM users"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, f := range sel.Details {
+		got[f.Name] = f.Tickets
+	}
+	want := map[string][]string{
+		"billing":      {"BILL-201"},
+		"notification": {"NOTIF-7"},
+		"user":         {"USER-11"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tickets per feature: got %v, want %v", got, want)
+	}
+
+	// One entry point tagged with two features gives both its tickets.
+	sel, err = Select(exampleOptions(t), changeLine(t, "store/pg/invoice.go", "UPDATE invoices"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range sel.Details {
+		if !reflect.DeepEqual(f.Tickets, []string{"PAY-123", "PAY-140"}) || !reflect.DeepEqual(f.EntryPoints, []string{"(*grpc.BillingServer).PayInvoice"}) {
+			t.Errorf("%s: %+v", f.Name, f)
+		}
+	}
+	if len(sel.Details) != 2 {
+		t.Errorf("details: %+v", sel.Details)
+	}
+}
+
+func TestLintRequireTicket(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads the example module")
+	}
+	o := exampleOptions(t)
+	if !o.RequireTicket {
+		t.Fatal("example/.featuretag.yml should enable jira.require_ticket")
+	}
+	report, err := Lint(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Problems) > 0 {
+		t.Errorf("every example entry point has a ticket: %v", report.Problems)
+	}
+
+	// withTx in store/pg has //featuretag:all with no ticket, and passes:
+	// only entry points in entry_pkgs need one.
+
+	// A module with one entry point missing its ticket.
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module tmp\n\ngo 1.20\n",
+		"grpc/s.go": `package grpc
+
+type S struct{}
+
+// A is an entry point without a ticket.
+//
+//featuretag:billing
+func (S) A() {}
+
+// B is an entry point with a ticket.
+//
+//featuretag:billing // BILL-1
+func (S) B() {}
+`,
+	}
+	for name, body := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmp := DefaultOptions()
+	tmp.Dir, tmp.EntryPkgs, tmp.RequireTicket = dir, []string{"grpc"}, true
+	report, err = Lint(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Problems) != 1 || !strings.Contains(report.Problems[0].Message, "(grpc.S).A has no Jira ticket") ||
+		!strings.HasPrefix(report.Problems[0].Pos, "grpc/s.go:7:") {
+		t.Errorf("problems: %v", report.Problems)
+	}
+	tmp.RequireTicket = false
+	if report, err = Lint(tmp); err != nil || len(report.Problems) != 0 {
+		t.Errorf("without require_ticket: %v, %v", report.Problems, err)
 	}
 }

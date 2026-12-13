@@ -22,7 +22,7 @@ func NewInvoicePaidConsumer(invoices store.InvoiceStore, notifier *service.Notif
 
 // Handle consumes service.TopicInvoicePaid events.
 //
-//featuretag:notification
+//featuretag:notification // NOTIF-7
 func (c *InvoicePaidConsumer) Handle(ctx context.Context, payload []byte) error {
 	id, err := strconv.ParseInt(string(payload), 10, 64)
 	if err != nil {

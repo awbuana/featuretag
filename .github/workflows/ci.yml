@@ -40,13 +40,21 @@ jobs:
         id: select
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            features=$("$RUNNER_TEMP/featuretag" select --dir example \
-              --base "origin/${{ github.base_ref }}" --explain)
+            "$RUNNER_TEMP/featuretag" select --dir example \
+              --base "origin/${{ github.base_ref }}" --explain --format json > "$RUNNER_TEMP/select.json"
+            features=$(jq -r .selected "$RUNNER_TEMP/select.json")
+            {
+              echo "### Selected features: \`${features:-none}\`"
+              echo
+              echo "| Feature | Jira tickets | Entry points |"
+              echo "|---|---|---|"
+              jq -r '.details[] | "| \(.feature) | \(.tickets | join(", ")) | \(.entry_points | join(", ")) |"' "$RUNNER_TEMP/select.json"
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             features=all # main and nightly always run everything
+            echo "### Selected features: \`all\` (push or schedule)" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "features=$features" >> "$GITHUB_OUTPUT"
-          echo "Selected features: \`${features:-none}\`" >> "$GITHUB_STEP_SUMMARY"
 
   example-e2e:
     needs: example-scope

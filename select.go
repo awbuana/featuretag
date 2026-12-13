@@ -18,6 +18,11 @@ type Selection struct {
 	// the change reaches no feature.
 	Features []string
 
+	// Details describes each feature the change reaches, sorted by name,
+	// with the entry points and Jira tickets behind it. Filled even when
+	// All is set.
+	Details []Feature
+
 	// Traces explain the selection, one per changed function.
 	Traces []Trace
 }
@@ -32,7 +37,15 @@ type Trace struct {
 // Path is a call chain from an annotated entry point down to a changed function.
 type Path struct {
 	Features []string
+	Tickets  []string // Jira keys on the entry point's annotation
 	Chain    []string // entry point first, changed function last
+}
+
+// Feature is one affected feature and what leads to it.
+type Feature struct {
+	Name        string   `json:"feature"`
+	Tickets     []string `json:"tickets"`      // Jira keys on the reached entry points, sorted
+	EntryPoints []string `json:"entry_points"` // reached entry points, sorted
 }
 
 // String returns "all", the comma-separated features, or "".
@@ -51,7 +64,11 @@ func (s *Selection) Explain(w io.Writer) {
 			fmt.Fprintln(w, "    no annotated entry point reaches it")
 		}
 		for _, p := range t.Paths {
-			fmt.Fprintf(w, "    [%s] %s\n", strings.Join(p.Features, ","), strings.Join(p.Chain, " → "))
+			tickets := ""
+			if len(p.Tickets) > 0 {
+				tickets = " (" + strings.Join(p.Tickets, " ") + ")"
+			}
+			fmt.Fprintf(w, "    [%s]%s %s\n", strings.Join(p.Features, ","), tickets, strings.Join(p.Chain, " → "))
 		}
 	}
 	for _, r := range s.AllReasons {
@@ -128,7 +145,7 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 			sel.selectAll(u)
 		}
 	}
-	features := map[string]bool{}
+	features := map[string]*featureAcc{}
 	for _, s := range seeds {
 		t := Trace{Func: p.name(s.fn), Reason: s.reason}
 		hits := p.walk(cg, s.fn)
@@ -136,7 +153,7 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 			sel.selectAll(t.Func + " reaches no annotated entry point")
 		}
 		for _, h := range hits {
-			path := Path{Features: h.features}
+			path := Path{Features: h.features, Tickets: p.ticketsOf(h.entry)}
 			for _, fn := range h.chain {
 				path.Chain = append(path.Chain, p.name(fn))
 			}
@@ -144,18 +161,41 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 			for _, f := range h.features {
 				if f == AllFeatures {
 					sel.selectAll(p.name(h.entry) + " is tagged " + Directive + AllFeatures)
-				} else {
-					features[f] = true
+					continue
+				}
+				acc := features[f]
+				if acc == nil {
+					acc = &featureAcc{tickets: map[string]bool{}, entries: map[string]bool{}}
+					features[f] = acc
+				}
+				acc.entries[p.name(h.entry)] = true
+				for _, tk := range path.Tickets {
+					acc.tickets[tk] = true
 				}
 			}
 		}
 		sel.Traces = append(sel.Traces, t)
 	}
-	for f := range features {
+	for f, acc := range features {
 		sel.Features = append(sel.Features, f)
+		sel.Details = append(sel.Details, Feature{Name: f, Tickets: sortedKeys(acc.tickets), EntryPoints: sortedKeys(acc.entries)})
 	}
 	sort.Strings(sel.Features)
+	sort.Slice(sel.Details, func(i, j int) bool { return sel.Details[i].Name < sel.Details[j].Name })
 	return nil
+}
+
+type featureAcc struct {
+	tickets, entries map[string]bool
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // AnnotationError reports malformed annotations and tags missing from the features file.

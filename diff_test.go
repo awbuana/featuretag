@@ -21,6 +21,7 @@ func TestParseAnnotation(t *testing.T) {
 		{"single", "//featuretag:billing", []string{"billing"}, ""},
 		{"several", "//featuretag:billing,payment", []string{"billing", "payment"}, ""},
 		{"explanation", "//featuretag:all // shared tx helper", []string{"all"}, ""},
+		{"ticket", "//featuretag:billing // BILL-201", []string{"billing"}, ""},
 		{"digits and dashes", "//featuretag:v2-api,user_admin", []string{"v2-api", "user_admin"}, ""},
 		{"space after //", "// featuretag:billing", nil, "without a space"},
 		{"space after //, tab", "//\tfeaturetag:billing", nil, "without a space"},
@@ -50,6 +51,37 @@ func TestParseAnnotation(t *testing.T) {
 				t.Errorf("problems: got %v, want one containing %q", a.problems, c.problem)
 			}
 		})
+	}
+}
+
+func TestParseTickets(t *testing.T) {
+	cases := []struct {
+		comment string
+		tickets []string
+	}{
+		{"//featuretag:billing // BILL-201", []string{"BILL-201"}},
+		{"//featuretag:billing,payment // PAY-123 refunds later in PAY-140, see PAY-123", []string{"PAY-123", "PAY-140"}},
+		{"//featuretag:billing // A2B_X-9 and Q1-2", []string{"A2B_X-9", "Q1-2"}},
+		{"//featuretag:billing // lowercase pay-123, no number PAY-, glued PAY123", nil},
+		{"//featuretag:billing", nil},
+		{"//featuretag:billing PAY-1", nil}, // malformed line: no "//", contributes nothing
+	}
+	for _, c := range cases {
+		src := "package p\n\n// F does a thing.\n//\n" + c.comment + "\nfunc F() {}\n"
+		f, err := parser.ParseFile(token.NewFileSet(), "p.go", src, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ParseAnnotation(f.Decls[0].(*ast.FuncDecl).Doc).Tickets; !reflect.DeepEqual(got, c.tickets) {
+			t.Errorf("%s: tickets %v, want %v", c.comment, got, c.tickets)
+		}
+	}
+	// Several annotation lines merge their tickets.
+	src := "package p\n\n//featuretag:billing // BILL-1\n//featuretag:payment // PAY-2 BILL-1\nfunc F() {}\n"
+	f, _ := parser.ParseFile(token.NewFileSet(), "p.go", src, parser.ParseComments)
+	a := ParseAnnotation(f.Decls[0].(*ast.FuncDecl).Doc)
+	if !reflect.DeepEqual(a.Tags, []string{"billing", "payment"}) || !reflect.DeepEqual(a.Tickets, []string{"BILL-1", "PAY-2"}) {
+		t.Errorf("merged: %+v", a)
 	}
 }
 
@@ -154,12 +186,12 @@ func TestLoadOptions(t *testing.T) {
 		t.Fatalf("no file: got %+v, %v; want defaults", o, err)
 	}
 
-	write(ConfigFile, "entry_pkgs: [grpc/..., worker]\nfail_open: false\nignore: []\n")
+	write(ConfigFile, "entry_pkgs: [grpc/..., worker]\nfail_open: false\nignore: []\njira:\n  require_ticket: true\n")
 	o, err = LoadOptions(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(o.EntryPkgs, []string{"grpc/...", "worker"}) || o.FailOpen || o.Ignore == nil {
+	if !reflect.DeepEqual(o.EntryPkgs, []string{"grpc/...", "worker"}) || o.FailOpen || o.Ignore == nil || !o.RequireTicket {
 		t.Errorf("overrides not applied: %+v", o)
 	}
 	if o.Algo != "vta" || !reflect.DeepEqual(o.AllOn, DefaultOptions().AllOn) {

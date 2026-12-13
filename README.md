@@ -32,7 +32,7 @@ go get github.com/awbuana/featuretag                             # library
 ```go
 // PayInvoice handles /billing.v1.BillingService/PayInvoice.
 //
-//featuretag:billing,payment
+//featuretag:billing,payment // PAY-123
 func (s *BillingServer) PayInvoice(ctx context.Context, req *PayInvoiceRequest) (*Empty, error) {
 
 // withTx runs fn in a transaction.
@@ -47,6 +47,10 @@ The syntax follows golangci-lint's `//nolint:errcheck,gosec`:
   comment and godoc hides it.
 - **Tags.** Comma-separated with no spaces, using lowercase letters, digits, `-` and `_`.
 - **Explanation.** Optional; put it after a second `//`.
+- **Jira tickets.** Jira keys in the explanation are the tickets behind the entry point:
+  `//featuretag:billing,payment // PAY-123 refunds later in PAY-140`. A key is uppercase, then a
+  dash, then a number. `select --format json` lists the tickets for each affected feature.
+  `jira.require_ticket` makes `lint` require a ticket on every entry point.
 - **`//featuretag:all`** is optional. Use it on shared code whose real blast radius is wider than
   its call graph, such as a transaction helper or connection settings. Any change that reaches it
   selects every suite.
@@ -61,11 +65,29 @@ The syntax follows golangci-lint's `//nolint:errcheck,gosec`:
 # Features touched by this branch (stdout: "billing,payment", "all" or empty)
 featuretag select --dir ./backend --base origin/main --explain
 
+# The same, with the entry points and Jira tickets behind each feature
+featuretag select --dir ./backend --base origin/main --format json
+
 # Uncommitted changes only
 featuretag select --dir ./backend --base HEAD --worktree
 
-# Fail when an entry point has no directive, or a tag is unknown
+# Fail when an entry point has no annotation (or no ticket, with jira.require_ticket), or a tag is unknown
 featuretag lint --dir ./backend
+```
+
+`--format json` output:
+
+```json
+{
+  "selected": "billing,payment",
+  "all": false,
+  "all_reasons": [],
+  "features": ["billing", "payment"],
+  "details": [
+    {"feature": "billing", "tickets": ["PAY-123", "PAY-140"], "entry_points": ["(*grpc.BillingServer).PayInvoice"]},
+    {"feature": "payment", "tickets": ["PAY-123", "PAY-140"], "entry_points": ["(*grpc.BillingServer).PayInvoice"]}
+  ]
+}
 ```
 
 ## Configuration
@@ -79,6 +101,10 @@ entry_pkgs:
   - grpc/...            # grpc and every package below it
   - worker              # exactly worker
   - internal/*/handler  # globs match one path segment
+
+# Entry points in entry_pkgs must name a Jira ticket: //featuretag:billing // BILL-201
+jira:
+  require_ticket: true
 
 # Changed paths that select every feature.
 all_on: [go.mod, go.sum, store/pg/migrations/]
@@ -109,6 +135,8 @@ another file. In Go, `featuretag.LoadOptions(dir, "")` gives you the same merged
 | `--dir` | `.` | Go module to analyze. The flags below take paths relative to it. |
 | `--config` | `.featuretag.yml` | Config file in `--dir`. If it's missing, the defaults apply. |
 | `--entry-pkgs` | | Packages whose exported methods must be annotated (`lint`). |
+| `--require-ticket` | `false` | `lint`: entry points in `--entry-pkgs` must name a Jira ticket. |
+| `--format` | `text` | `select` output: `text`, or `json` with entry points and tickets per feature. |
 | `--base` / `--head` | `origin/main` / `HEAD` | Compare `base...head`, from the merge base. |
 | `--all-on` | `go.mod,go.sum,*.proto` | Changed paths that select every feature: a `dir/` prefix, a path or a glob. |
 | `--ignore` | | Changed paths that select nothing. |
@@ -129,12 +157,15 @@ if err != nil { ... }
 
 sel.Explain(os.Stderr)
 fmt.Println(sel.All, sel.Features) // false [billing payment]
+for _, f := range sel.Details {
+	fmt.Println(f.Name, f.Tickets) // billing [PAY-123 PAY-140]
+}
 
 report, err := featuretag.Lint(opts) // checks opts.EntryPkgs; report.Problems lists missing/unknown tags
 ```
 
 `Select` accepts any `*Diff`, so you can feed it from `ParseDiff` (raw `git diff --unified=0`
-output) or build one yourself. `ParseDirective` exposes the directive parser.
+output) or build one yourself. `ParseAnnotation` exposes the annotation parser (tags and tickets).
 
 ## How a diff becomes features
 

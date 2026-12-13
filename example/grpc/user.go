@@ -17,7 +17,7 @@ func NewUserServer(users *service.UserService) *UserServer {
 
 // RegisterUser handles /user.v1.UserService/RegisterUser.
 //
-//featuretag:user
+//featuretag:user // USER-10
 func (s *UserServer) RegisterUser(ctx context.Context, req *RegisterUserRequest) (*UserReply, error) {
 	u, err := s.users.Register(ctx, req.Email, req.Name)
 	if err != nil {
@@ -28,7 +28,7 @@ func (s *UserServer) RegisterUser(ctx context.Context, req *RegisterUserRequest)
 
 // GetUser handles /user.v1.UserService/GetUser.
 //
-//featuretag:user
+//featuretag:user // USER-11
 func (s *UserServer) GetUser(ctx context.Context, req *GetUserRequest) (*UserReply, error) {
 	u, err := s.users.Get(ctx, req.ID)
 	if err != nil {

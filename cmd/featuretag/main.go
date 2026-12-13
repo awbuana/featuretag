@@ -4,10 +4,12 @@
 //	go install github.com/awbuana/featuretag/cmd/featuretag@latest
 //
 //	featuretag select --dir ./backend --base origin/main --explain
+//	featuretag select --dir ./backend --base origin/main --format json   # with Jira tickets
 //	featuretag lint   --dir ./backend   # entry_pkgs from ./backend/.featuretag.yml
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -83,6 +85,7 @@ func newOptionFlags(fs *flag.FlagSet) *optionFlags {
 	fs.Var((*listFlag)(&f.o.Patterns), "pkgs", "comma-separated package patterns to load")
 	fs.StringVar(&f.o.FeaturesFile, "features", f.o.FeaturesFile, "file in --dir listing the allowed feature tags (default: allow any tag)")
 	fs.Var((*listFlag)(&f.o.EntryPkgs), "entry-pkgs", "packages whose exported methods must be annotated: grpc, grpc/..., internal/*/handler")
+	fs.BoolVar(&f.o.RequireTicket, "require-ticket", f.o.RequireTicket, "lint: entry points in --entry-pkgs must name a Jira ticket")
 	return f
 }
 
@@ -101,6 +104,8 @@ func (f *optionFlags) options(args []string) (featuretag.Options, error) {
 			o.FeaturesFile = f.o.FeaturesFile
 		case "entry-pkgs":
 			o.EntryPkgs = f.o.EntryPkgs
+		case "require-ticket":
+			o.RequireTicket = f.o.RequireTicket
 		case "algo":
 			o.Algo = f.o.Algo
 		case "fail-open":
@@ -121,6 +126,7 @@ func runSelect(args []string) error {
 	head := fs.String("head", "HEAD", "git ref holding the change")
 	worktree := fs.Bool("worktree", false, "compare --base with the working tree instead of --head")
 	explain := fs.Bool("explain", false, "print why each feature was selected, to stderr")
+	format := fs.String("format", "text", `output: "text" (comma-separated features or "all") or "json" (features with their entry points and Jira tickets)`)
 	fs.StringVar(&f.o.Algo, "algo", f.o.Algo, "call graph: vta (precise) or cha (conservative)")
 	fs.BoolVar(&f.o.FailOpen, "fail-open", f.o.FailOpen, `select "all" when a changed function reaches no annotated entry point`)
 	fs.Var((*listFlag)(&f.o.AllOn), "all-on", "changed paths in --dir that select every feature (dir/ prefix, path or glob)")
@@ -146,8 +152,47 @@ func runSelect(args []string) error {
 	if *explain {
 		sel.Explain(os.Stderr)
 	}
-	fmt.Println(sel)
+	switch *format {
+	case "text":
+		fmt.Println(sel)
+	case "json":
+		return writeJSON(sel)
+	default:
+		return fmt.Errorf("unknown --format %q (want text or json)", *format)
+	}
 	return nil
+}
+
+// selectJSON is the --format json output.
+type selectJSON struct {
+	Selected   string               `json:"selected"` // as in text output: "all", "a,b" or ""
+	All        bool                 `json:"all"`
+	AllReasons []string             `json:"all_reasons"`
+	Features   []string             `json:"features"`
+	Details    []featuretag.Feature `json:"details"`
+}
+
+func writeJSON(sel *featuretag.Selection) error {
+	out := selectJSON{
+		Selected:   sel.String(),
+		All:        sel.All,
+		AllReasons: nonNil(sel.AllReasons),
+		Features:   nonNil(sel.Features),
+		Details:    sel.Details,
+	}
+	if out.Details == nil {
+		out.Details = []featuretag.Feature{}
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func runLint(args []string) error {

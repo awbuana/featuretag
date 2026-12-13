@@ -10,11 +10,12 @@ import (
 
 // Directive starts a feature annotation in a doc comment. The syntax follows
 // golangci-lint's //nolint: comma-separated tags with no spaces, and an
-// optional explanation after a second "//":
+// optional explanation after a second "//". Jira keys in the explanation
+// (PAY-123) are the tickets behind the entry point:
 //
 //	// PayInvoice handles /billing.v1.BillingService/PayInvoice.
 //	//
-//	//featuretag:billing,payment
+//	//featuretag:billing,payment // PAY-123 PAY-140
 //	func (s *BillingServer) PayInvoice(...)
 //
 //	//featuretag:all // every write path goes through here
@@ -32,11 +33,21 @@ const AllFeatures = "all"
 // tagRE is the tag syntax: lowercase, so the line stays a Go directive.
 var tagRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
+// ticketRE matches a Jira issue key: project key, dash, number.
+var ticketRE = regexp.MustCompile(`\b[A-Z][A-Z0-9_]+-[0-9]+\b`)
+
+// Annotation is what a doc comment declares.
+type Annotation struct {
+	Tags    []string // feature tags, in order
+	Tickets []string // Jira keys from the explanations, deduplicated, in order
+}
+
 // annotation is the result of parsing one doc comment.
 type annotation struct {
 	tags     []string
+	tickets  []string
 	pos      token.Pos     // first directive line
-	problems []annoProblem // malformed lines; they contribute no tags
+	problems []annoProblem // malformed lines; they contribute nothing
 }
 
 type annoProblem struct {
@@ -48,6 +59,13 @@ type annoProblem struct {
 // Malformed annotations contribute no tags; Lint reports them.
 func ParseDirective(doc *ast.CommentGroup) []string {
 	return parseAnnotation(doc).tags
+}
+
+// ParseAnnotation returns the feature tags and Jira tickets declared in a doc
+// comment. Malformed annotations contribute nothing; Lint reports them.
+func ParseAnnotation(doc *ast.CommentGroup) Annotation {
+	a := parseAnnotation(doc)
+	return Annotation{Tags: a.tags, Tickets: a.tickets}
 }
 
 func parseAnnotation(doc *ast.CommentGroup) annotation {
@@ -64,7 +82,7 @@ func parseAnnotation(doc *ast.CommentGroup) annotation {
 			}
 			continue
 		}
-		tags, err := parseTags(rest)
+		tags, explanation, err := parseTags(rest)
 		if err != "" {
 			a.problems = append(a.problems, annoProblem{c.Pos(), fmt.Sprintf("%q: %s", c.Text, err)})
 			continue
@@ -73,29 +91,44 @@ func parseAnnotation(doc *ast.CommentGroup) annotation {
 			a.pos = c.Pos()
 		}
 		a.tags = append(a.tags, tags...)
+		for _, t := range ticketRE.FindAllString(explanation, -1) {
+			if !contains(a.tickets, t) {
+				a.tickets = append(a.tickets, t)
+			}
+		}
 	}
 	return a
 }
 
-// parseTags reads "billing,payment // optional explanation".
-func parseTags(s string) ([]string, string) {
-	spec, explanation := s, ""
+// parseTags reads "billing,payment // optional explanation" and returns the
+// tags, the explanation, and a problem description if the line is malformed.
+func parseTags(s string) (tags []string, explanation, problem string) {
+	spec := s
 	if i := strings.IndexAny(s, " \t"); i >= 0 {
 		spec, explanation = s[:i], strings.TrimSpace(s[i:])
 	}
 	if explanation != "" && !strings.HasPrefix(explanation, "//") {
-		return nil, `tags are comma-separated without spaces; put an explanation after "//"`
+		return nil, "", `tags are comma-separated without spaces; put an explanation after "//"`
 	}
 	if spec == "" {
-		return nil, "no tags"
+		return nil, "", "no tags"
 	}
-	tags := strings.Split(spec, ",")
+	tags = strings.Split(spec, ",")
 	for _, t := range tags {
 		if !tagRE.MatchString(t) {
-			return nil, fmt.Sprintf("invalid tag %q: use lowercase letters, digits, - and _", t)
+			return nil, "", fmt.Sprintf("invalid tag %q: use lowercase letters, digits, - and _", t)
 		}
 	}
-	return tags, ""
+	return tags, strings.TrimPrefix(explanation, "//"), ""
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // spaced reports a would-be annotation written as "// featuretag:...".

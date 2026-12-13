@@ -22,9 +22,11 @@ type LintReport struct {
 	Problems    []Problem
 }
 
-// Lint reports directives that name unknown features, and exported methods
-// in opts.EntryPkgs with no directive. Without this check, a new RPC or
-// consumer that nobody annotated would never trigger its tests.
+// Lint reports malformed annotations, tags missing from the features file,
+// and exported methods in opts.EntryPkgs with no annotation. Without this
+// check, a new RPC or consumer that nobody annotated would never trigger its
+// tests. With opts.RequireTicket, those entry points must also name a Jira
+// ticket.
 func Lint(opts Options) (*LintReport, error) {
 	dir, err := opts.absDir()
 	if err != nil {
@@ -48,10 +50,17 @@ func Lint(opts Options) (*LintReport, error) {
 			continue
 		}
 		report.EntryPoints++
-		if len(d.features) == 0 {
+		switch {
+		case len(d.features) == 0:
 			report.Problems = append(report.Problems, Problem{
 				Pos:     p.pos(d.ast.Pos()),
 				Message: fmt.Sprintf("%s has no %s annotation", p.name(d.fn), Directive),
+			})
+		case opts.RequireTicket && len(d.tickets) == 0:
+			report.Problems = append(report.Problems, Problem{
+				Pos: p.pos(d.featPos),
+				Message: fmt.Sprintf("%s has no Jira ticket: add one after the tags, e.g. %s%s // PAY-123",
+					p.name(d.fn), Directive, strings.Join(d.features, ",")),
 			})
 		}
 	}

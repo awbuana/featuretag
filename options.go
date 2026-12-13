@@ -45,6 +45,10 @@ type Options struct {
 	// "grpc" (exactly), "grpc/..." (grpc and below), globs per segment such
 	// as "internal/*/handler", or "..." for every package.
 	EntryPkgs []string
+
+	// RequireTicket makes Lint report entry points in EntryPkgs whose
+	// annotation names no Jira ticket (//featuretag:billing // PAY-123).
+	RequireTicket bool
 }
 
 // DefaultOptions analyzes the module in the current directory with VTA,

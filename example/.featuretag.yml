@@ -9,6 +9,11 @@ entry_pkgs:
   - grpc/...
   - worker/...
 
+# Entry points in entry_pkgs must name a Jira ticket after their tags:
+#   //featuretag:billing // BILL-201
+jira:
+  require_ticket: true
+
 # Changed paths that select every feature.
 all_on:
   - go.mod

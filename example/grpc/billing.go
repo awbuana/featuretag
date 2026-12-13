@@ -17,7 +17,7 @@ func NewBillingServer(billing *service.BillingService) *BillingServer {
 
 // CreateInvoice handles /billing.v1.BillingService/CreateInvoice.
 //
-//featuretag:billing
+//featuretag:billing // BILL-201
 func (s *BillingServer) CreateInvoice(ctx context.Context, req *CreateInvoiceRequest) (*InvoiceReply, error) {
 	inv, err := s.billing.Issue(ctx, req.UserID, req.AmountCents)
 	if err != nil {
@@ -28,7 +28,7 @@ func (s *BillingServer) CreateInvoice(ctx context.Context, req *CreateInvoiceReq
 
 // GetInvoice handles /billing.v1.BillingService/GetInvoice.
 //
-//featuretag:billing
+//featuretag:billing // BILL-202
 func (s *BillingServer) GetInvoice(ctx context.Context, req *GetInvoiceRequest) (*InvoiceReply, error) {
 	inv, err := s.billing.Get(ctx, req.ID)
 	if err != nil {
@@ -40,7 +40,7 @@ func (s *BillingServer) GetInvoice(ctx context.Context, req *GetInvoiceRequest) 
 // PayInvoice handles /billing.v1.BillingService/PayInvoice. It belongs to two
 // features, so a change behind it runs both suites.
 //
-//featuretag:billing,payment
+//featuretag:billing,payment // PAY-123 refunds later in PAY-140
 func (s *BillingServer) PayInvoice(ctx context.Context, req *PayInvoiceRequest) (*Empty, error) {
 	if err := s.billing.Pay(ctx, req.ID); err != nil {
 		return nil, err

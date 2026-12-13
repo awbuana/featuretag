@@ -39,6 +39,7 @@ type decl struct {
 	fn       *ssa.Function // function declarations
 	ast      *ast.FuncDecl
 	features []string
+	tickets  []string
 	featPos  token.Pos
 	annoErrs []annoProblem
 
@@ -109,7 +110,7 @@ func (p *program) index(pkg *packages.Package, f *ast.File) {
 			}
 			x := &decl{fn: fn, ast: d}
 			a := parseAnnotation(d.Doc)
-			x.features, x.featPos, x.annoErrs = a.tags, a.pos, a.problems
+			x.features, x.tickets, x.featPos, x.annoErrs = a.tags, a.tickets, a.pos, a.problems
 			add(x, d.Doc, d.Pos(), d.End())
 			p.funcs[fn] = x
 		case *ast.GenDecl:
@@ -328,13 +329,24 @@ func (p *program) callers(cg *callgraph.Graph, fn *ssa.Function) []*ssa.Function
 }
 
 func (p *program) featuresOf(fn *ssa.Function) []string {
-	if o := fn.Origin(); o != nil {
-		fn = o
-	}
-	if d := p.funcs[fn]; d != nil {
+	if d := p.declOf(fn); d != nil {
 		return d.features
 	}
 	return nil
+}
+
+func (p *program) ticketsOf(fn *ssa.Function) []string {
+	if d := p.declOf(fn); d != nil {
+		return d.tickets
+	}
+	return nil
+}
+
+func (p *program) declOf(fn *ssa.Function) *decl {
+	if o := fn.Origin(); o != nil {
+		fn = o
+	}
+	return p.funcs[fn]
 }
 
 // validate reports malformed annotations, and tags missing from known when

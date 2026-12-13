@@ -12,7 +12,7 @@ depend on the tool.
 | `cmd/server/` | Wiring: shows the call graph which implementation flows where |
 | `e2e/` | Feature suites, gated by `FEATURETAG_FEATURES` |
 | `features.txt` | Allowed feature tags (opt-in via `features_file`) |
-| `.featuretag.yml` | Which packages need tags (`entry_pkgs`) and which paths select everything (`all_on`) |
+| `.featuretag.yml` | Which packages need tags (`entry_pkgs`), whether they need a Jira ticket (`jira.require_ticket`), and which paths select everything (`all_on`) |
 
 From the repository root:
 
