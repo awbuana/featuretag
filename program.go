@@ -362,6 +362,15 @@ func (p *program) pos(pos token.Pos) string {
 	return position.String()
 }
 
+// relPkg returns a package path relative to the module path, "." for the
+// module's root package.
+func (p *program) relPkg(pkgPath string) string {
+	if pkgPath == p.modPath {
+		return "."
+	}
+	return strings.TrimPrefix(pkgPath, p.modPath+"/")
+}
+
 // rel returns an absolute path relative to the analyzed directory.
 func (p *program) rel(abs string) string {
 	if r, err := filepath.Rel(p.dir, abs); err == nil {

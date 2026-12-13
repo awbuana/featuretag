@@ -12,10 +12,10 @@ import (
 
 func exampleOptions(t *testing.T) Options {
 	t.Helper()
-	o := DefaultOptions()
-	o.Dir = "example"
-	o.AllOn = append(o.AllOn, "store/pg/migrations/")
-	o.EntryPkgs = []string{"grpc", "worker"}
+	o, err := LoadOptions("example", "") // reads example/.testscope.yml
+	if err != nil {
+		t.Fatal(err)
+	}
 	return o
 }
 
@@ -110,5 +110,33 @@ func TestLintExample(t *testing.T) {
 	}
 	if report.EntryPoints != 6 {
 		t.Errorf("checked %d entry points, want 6", report.EntryPoints)
+	}
+}
+
+func TestLintEntryPkgPatterns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads the example module")
+	}
+	cases := []struct {
+		pkgs    []string
+		entries int
+		missing int // entry points without a directive
+	}{
+		{[]string{"grpc"}, 5, 0},
+		{[]string{"worker"}, 1, 0},
+		{[]string{"grpc/...", "worker/..."}, 6, 0},
+		{[]string{"service"}, 6, 6}, // not entry points: all 6 methods are untagged
+		{nil, 0, 0},
+	}
+	for _, c := range cases {
+		o := exampleOptions(t)
+		o.EntryPkgs = c.pkgs
+		report, err := Lint(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.EntryPoints != c.entries || len(report.Problems) != c.missing {
+			t.Errorf("%v: %d entry points, %d problems; want %d, %d", c.pkgs, report.EntryPoints, len(report.Problems), c.entries, c.missing)
+		}
 	}
 }

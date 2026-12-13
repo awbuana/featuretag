@@ -1,0 +1,80 @@
+package testscope
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
+)
+
+// ConfigFile is the configuration file LoadOptions reads from the module
+// directory when no other file is named.
+const ConfigFile = ".testscope.yml"
+
+// fileConfig mirrors Options. Pointer and nil-slice fields tell "not set"
+// apart from an explicit zero value, so the file only overrides what it names.
+type fileConfig struct {
+	Patterns     []string `yaml:"patterns"`
+	FeaturesFile *string  `yaml:"features_file"`
+	Algo         *string  `yaml:"algo"`
+	AllOn        []string `yaml:"all_on"`
+	Ignore       []string `yaml:"ignore"`
+	FailOpen     *bool    `yaml:"fail_open"`
+	EntryPkgs    []string `yaml:"entry_pkgs"`
+}
+
+// LoadOptions returns DefaultOptions for the module in dir, overridden by its
+// configuration file: file if given (relative to dir), else ConfigFile when it
+// exists. Unknown keys are errors, so a typo cannot silently drop a setting.
+//
+//	# .testscope.yml
+//	entry_pkgs: [grpc/..., worker]
+//	all_on: [go.mod, go.sum, store/pg/migrations/]
+func LoadOptions(dir, file string) (Options, error) {
+	o := DefaultOptions()
+	o.Dir = dir
+	explicit := file != ""
+	if !explicit {
+		file = ConfigFile
+	}
+	data, err := os.ReadFile(filepath.Join(dir, file))
+	if errors.Is(err, os.ErrNotExist) && !explicit {
+		return o, nil
+	}
+	if err != nil {
+		return o, err
+	}
+
+	var c fileConfig
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
+		return o, fmt.Errorf("%s: %w", file, err)
+	}
+	if c.Patterns != nil {
+		o.Patterns = c.Patterns
+	}
+	if c.FeaturesFile != nil {
+		o.FeaturesFile = *c.FeaturesFile
+	}
+	if c.Algo != nil {
+		o.Algo = *c.Algo
+	}
+	if c.AllOn != nil {
+		o.AllOn = c.AllOn
+	}
+	if c.Ignore != nil {
+		o.Ignore = c.Ignore
+	}
+	if c.FailOpen != nil {
+		o.FailOpen = *c.FailOpen
+	}
+	if c.EntryPkgs != nil {
+		o.EntryPkgs = c.EntryPkgs
+	}
+	return o, nil
+}

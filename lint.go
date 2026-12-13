@@ -3,6 +3,7 @@ package testscope
 import (
 	"fmt"
 	"go/types"
+	"path"
 	"sort"
 	"strings"
 )
@@ -39,15 +40,11 @@ func Lint(opts Options) (*LintReport, error) {
 	}
 
 	report := &LintReport{Problems: p.validate(known)}
-	entryPkgs := map[string]bool{}
-	for _, e := range opts.EntryPkgs {
-		entryPkgs[strings.Trim(e, "/")] = true
-	}
 	for _, d := range p.funcs {
 		if d.ast.Recv == nil || !d.ast.Name.IsExported() || !receiverExported(d) {
 			continue
 		}
-		if !entryPkgs[strings.TrimPrefix(d.pkg.PkgPath, p.modPath+"/")] {
+		if !matchAnyPkg(opts.EntryPkgs, p.relPkg(d.pkg.PkgPath)) {
 			continue
 		}
 		report.EntryPoints++
@@ -60,6 +57,41 @@ func Lint(opts Options) (*LintReport, error) {
 	}
 	sortProblems(report.Problems)
 	return report, nil
+}
+
+// matchPkg reports whether rel, a package path relative to the module ("."
+// for the module root), matches pattern:
+//
+//	grpc                 exactly grpc
+//	grpc/...             grpc and every package below it
+//	internal/*/handler   a glob, matched per path segment
+//	internal/*/...       globs combine with /...
+//	...                  every package
+func matchPkg(pattern, rel string) bool {
+	pattern = strings.Trim(pattern, "/")
+	if pattern == "..." {
+		return true
+	}
+	if prefix, ok := strings.CutSuffix(pattern, "/..."); ok {
+		n := strings.Count(prefix, "/") + 1
+		segs := strings.Split(rel, "/")
+		if len(segs) < n {
+			return false
+		}
+		ok, _ := path.Match(prefix, strings.Join(segs[:n], "/"))
+		return ok
+	}
+	ok, _ := path.Match(pattern, rel)
+	return ok
+}
+
+func matchAnyPkg(patterns []string, rel string) bool {
+	for _, p := range patterns {
+		if matchPkg(p, rel) {
+			return true
+		}
+	}
+	return false
 }
 
 func receiverExported(d *decl) bool {

@@ -33,16 +33,15 @@ jobs:
           go-version-file: go.mod
       # In your own repository: go install github.com/awbuana/testscope/cmd/testscope@latest
       - run: go build -o "$RUNNER_TEMP/testscope" ./cmd/testscope
+      # Settings (entry_pkgs, all_on) come from example/.testscope.yml.
       - name: Check //ci:feature annotations
-        run: $RUNNER_TEMP/testscope lint --dir example --entry-pkgs grpc,worker
+        run: $RUNNER_TEMP/testscope lint --dir example
       - name: Select features
         id: select
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             features=$("$RUNNER_TEMP/testscope" select --dir example \
-              --base "origin/${{ github.base_ref }}" \
-              --all-on go.mod,go.sum,store/pg/migrations/ \
-              --explain)
+              --base "origin/${{ github.base_ref }}" --explain)
           else
             features=all # main and nightly always run everything
           fi

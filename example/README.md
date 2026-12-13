@@ -12,12 +12,13 @@ depend on the tool.
 | `cmd/server/` | Wiring: shows the call graph which implementation flows where |
 | `e2e/` | Feature suites, gated by `TESTSCOPE_FEATURES` |
 | `features.txt` | Known feature tags |
+| `.testscope.yml` | Which packages need tags (`entry_pkgs`) and which paths select everything (`all_on`) |
 
 From the repository root:
 
 ```bash
-go run ./cmd/testscope lint   --dir example --entry-pkgs grpc,worker
-go run ./cmd/testscope select --dir example --base origin/main --all-on go.mod,go.sum,store/pg/migrations/ --explain
+go run ./cmd/testscope lint   --dir example
+go run ./cmd/testscope select --dir example --base origin/main --explain
 
 cd example && TESTSCOPE_FEATURES=billing,payment go test ./e2e/... -v
 ```

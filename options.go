@@ -38,9 +38,10 @@ type Options struct {
 	// than nothing.
 	FailOpen bool
 
-	// EntryPkgs are the packages, relative to the module path (for example
-	// "grpc" or "worker"), whose exported methods must carry a directive.
-	// Lint checks them.
+	// EntryPkgs are the packages whose exported methods must carry a
+	// directive; Lint checks them. Paths are relative to the module path:
+	// "grpc" (exactly), "grpc/..." (grpc and below), globs per segment such
+	// as "internal/*/handler", or "..." for every package.
 	EntryPkgs []string
 }
 

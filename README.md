@@ -54,13 +54,49 @@ testscope select --dir ./backend --base origin/main --explain
 # Uncommitted changes only
 testscope select --dir ./backend --base HEAD --worktree
 
-# Fail when an exported method in these packages has no directive, or a tag is unknown
-testscope lint --dir ./backend --entry-pkgs grpc,worker
+# Fail when an entry point has no directive, or a tag is unknown
+testscope lint --dir ./backend
 ```
 
-| `select` flag | Default | Meaning |
+## Configuration
+
+Put a `.testscope.yml` in the module root. Command-line flags override it, and anything it
+leaves out keeps its default.
+
+```yaml
+# Exported methods in these packages are entry points and must carry //ci:feature.
+entry_pkgs:
+  - grpc/...            # grpc and every package below it
+  - worker              # exactly worker
+  - internal/*/handler  # globs match one path segment
+
+# Changed paths that select every feature.
+all_on: [go.mod, go.sum, store/pg/migrations/]
+
+# ignore: [docs/]
+# features_file: features.txt
+# algo: vta              # or cha
+# fail_open: true
+```
+
+Unknown keys are errors, so a typo can't silently turn a check off. Use `--config` to read
+another file. In Go, `testscope.LoadOptions(dir, "")` gives you the same merged `Options`.
+
+`entry_pkgs` patterns are relative to the module path:
+
+| Pattern | Matches |
+|---|---|
+| `grpc` | Only the `grpc` package |
+| `grpc/...` | `grpc` and everything below it |
+| `internal/*/handler` | `internal/billing/handler`, `internal/user/handler`, … |
+| `internal/*/...` | Everything below any `internal/<x>/` |
+| `...` | Every package |
+
+| Flag | Default | Meaning |
 |---|---|---|
 | `--dir` | `.` | Go module to analyze. The flags below take paths relative to it. |
+| `--config` | `.testscope.yml` | Config file in `--dir`. If it's missing, the defaults apply. |
+| `--entry-pkgs` | | Packages whose exported methods must be annotated (`lint`). |
 | `--base` / `--head` | `origin/main` / `HEAD` | Compare `base...head`, from the merge base. |
 | `--all-on` | `go.mod,go.sum,*.proto` | Changed paths that select every feature: a `dir/` prefix, a path or a glob. |
 | `--ignore` | | Changed paths that select nothing. |
@@ -71,9 +107,8 @@ testscope lint --dir ./backend --entry-pkgs grpc,worker
 ## Library
 
 ```go
-opts := testscope.DefaultOptions()
-opts.Dir = "./backend"
-opts.AllOn = append(opts.AllOn, "store/pg/migrations/")
+opts, err := testscope.LoadOptions("./backend", "") // defaults + ./backend/.testscope.yml
+if err != nil { ... }
 
 diff, err := testscope.GitDiff(opts.Dir, "origin/main", "HEAD")
 if err != nil { ... }
@@ -83,8 +118,7 @@ if err != nil { ... }
 sel.Explain(os.Stderr)
 fmt.Println(sel.All, sel.Features) // false [billing payment]
 
-opts.EntryPkgs = []string{"grpc", "worker"}
-report, err := testscope.Lint(opts) // report.Problems lists missing/unknown tags
+report, err := testscope.Lint(opts) // checks opts.EntryPkgs; report.Problems lists missing/unknown tags
 ```
 
 `Select` accepts any `*Diff`, so you can feed it from `ParseDiff` (raw `git diff --unified=0`
@@ -116,7 +150,7 @@ The walk selects every feature (`all`) in these cases:
 - **Reflection and dynamic registration.** Static analysis can't see code reached through
   reflection or handlers registered dynamically. Keep a nightly full run.
 - **Async hops.** The walk can't follow a message across a broker, so every consumer needs its own
-  directive. `lint --entry-pkgs` enforces this.
+  directive. `lint` enforces this for `entry_pkgs`.
 - **Untracked files.** `--worktree` doesn't include untracked files. Commit or `git add -N` them
   first.
 

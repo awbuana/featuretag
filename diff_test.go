@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -82,5 +83,70 @@ func TestMatchPath(t *testing.T) {
 		if got := matchPath(c.pattern, c.path); got != c.want {
 			t.Errorf("matchPath(%q, %q) = %v, want %v", c.pattern, c.path, got, c.want)
 		}
+	}
+}
+
+func TestMatchPkg(t *testing.T) {
+	cases := []struct {
+		pattern, rel string
+		want         bool
+	}{
+		{"grpc", "grpc", true},
+		{"grpc", "grpc/billing", false},
+		{"grpc/...", "grpc", true},
+		{"grpc/...", "grpc/billing/v1", true},
+		{"grpc/...", "grpcx", false},
+		{"/grpc/", "grpc", true},
+		{"internal/*/handler", "internal/billing/handler", true},
+		{"internal/*/handler", "internal/billing/store", false},
+		{"internal/*/...", "internal/billing/handler/http", true},
+		{"internal/*/...", "internal", false},
+		{"...", ".", true},
+		{"...", "store/pg", true},
+	}
+	for _, c := range cases {
+		if got := matchPkg(c.pattern, c.rel); got != c.want {
+			t.Errorf("matchPkg(%q, %q) = %v, want %v", c.pattern, c.rel, got, c.want)
+		}
+	}
+}
+
+func TestLoadOptions(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	o, err := LoadOptions(dir, "")
+	if err != nil || !reflect.DeepEqual(o.AllOn, DefaultOptions().AllOn) || o.Dir != dir {
+		t.Fatalf("no file: got %+v, %v; want defaults", o, err)
+	}
+
+	write(ConfigFile, "entry_pkgs: [grpc/..., worker]\nfail_open: false\nignore: []\n")
+	o, err = LoadOptions(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(o.EntryPkgs, []string{"grpc/...", "worker"}) || o.FailOpen || o.Ignore == nil {
+		t.Errorf("overrides not applied: %+v", o)
+	}
+	if o.Algo != "vta" || !reflect.DeepEqual(o.AllOn, DefaultOptions().AllOn) {
+		t.Errorf("unset keys should keep defaults: %+v", o)
+	}
+
+	write(ConfigFile, "entry_pkg: [grpc]\n")
+	if _, err := LoadOptions(dir, ""); err == nil {
+		t.Error("misspelled key should be an error")
+	}
+	if _, err := LoadOptions(dir, "missing.yml"); err == nil {
+		t.Error("a named config file that does not exist should be an error")
+	}
+
+	write(ConfigFile, "# only comments\n")
+	if _, err := LoadOptions(dir, ""); err != nil {
+		t.Errorf("empty config: %v", err)
 	}
 }

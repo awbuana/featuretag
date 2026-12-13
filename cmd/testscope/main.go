@@ -4,7 +4,7 @@
 //	go install github.com/awbuana/testscope/cmd/testscope@latest
 //
 //	testscope select --dir ./backend --base origin/main --explain
-//	testscope lint   --dir ./backend --entry-pkgs grpc,worker
+//	testscope lint   --dir ./backend   # entry_pkgs from ./backend/.testscope.yml
 package main
 
 import (
@@ -43,7 +43,9 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
   testscope select [--base ref] [--head ref | --worktree] [--explain] [flags]
-  testscope lint [--entry-pkgs grpc,worker] [flags]
+  testscope lint [--entry-pkgs grpc/...,worker] [flags]
+
+Settings come from flags, then <dir>/.testscope.yml, then defaults.
 
 select prints the features to test: a comma-separated list, "all", or an
 empty line when the change reaches no feature. Run "testscope <cmd> -h" for flags.
@@ -65,28 +67,70 @@ func (l *listFlag) Set(s string) error {
 	return nil
 }
 
-func commonFlags(fs *flag.FlagSet, o *testscope.Options) {
-	fs.StringVar(&o.Dir, "dir", o.Dir, "Go module to analyze")
-	fs.Var((*listFlag)(&o.Patterns), "pkgs", "comma-separated package patterns to load")
-	fs.StringVar(&o.FeaturesFile, "features", o.FeaturesFile, "file in --dir listing known feature tags (missing file skips the check)")
+// optionFlags binds the Options fields to flags. Settings come from, in
+// order of precedence: flags given on the command line, the module's
+// .testscope.yml (or --config), then testscope.DefaultOptions.
+type optionFlags struct {
+	fs     *flag.FlagSet
+	config string
+	o      testscope.Options // flag values; only the ones set are applied
+}
+
+func newOptionFlags(fs *flag.FlagSet) *optionFlags {
+	f := &optionFlags{fs: fs, o: testscope.DefaultOptions()}
+	fs.StringVar(&f.o.Dir, "dir", f.o.Dir, "Go module to analyze")
+	fs.StringVar(&f.config, "config", "", "config file, relative to --dir (default "+testscope.ConfigFile+" if present)")
+	fs.Var((*listFlag)(&f.o.Patterns), "pkgs", "comma-separated package patterns to load")
+	fs.StringVar(&f.o.FeaturesFile, "features", f.o.FeaturesFile, "file in --dir listing known feature tags (missing file skips the check)")
+	fs.Var((*listFlag)(&f.o.EntryPkgs), "entry-pkgs", "packages whose exported methods must be annotated: grpc, grpc/..., internal/*/handler")
+	return f
+}
+
+// options parses args and resolves the final Options.
+func (f *optionFlags) options(args []string) (testscope.Options, error) {
+	f.fs.Parse(args)
+	o, err := testscope.LoadOptions(f.o.Dir, f.config)
+	if err != nil {
+		return o, err
+	}
+	f.fs.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case "pkgs":
+			o.Patterns = f.o.Patterns
+		case "features":
+			o.FeaturesFile = f.o.FeaturesFile
+		case "entry-pkgs":
+			o.EntryPkgs = f.o.EntryPkgs
+		case "algo":
+			o.Algo = f.o.Algo
+		case "fail-open":
+			o.FailOpen = f.o.FailOpen
+		case "all-on":
+			o.AllOn = f.o.AllOn
+		case "ignore":
+			o.Ignore = f.o.Ignore
+		}
+	})
+	return o, nil
 }
 
 func runSelect(args []string) error {
-	o := testscope.DefaultOptions()
 	fs := flag.NewFlagSet("select", flag.ExitOnError)
-	commonFlags(fs, &o)
+	f := newOptionFlags(fs)
 	base := fs.String("base", "origin/main", "git ref to compare against; the merge base with --head is used")
 	head := fs.String("head", "HEAD", "git ref holding the change")
 	worktree := fs.Bool("worktree", false, "compare --base with the working tree instead of --head")
 	explain := fs.Bool("explain", false, "print why each feature was selected, to stderr")
-	fs.StringVar(&o.Algo, "algo", o.Algo, "call graph: vta (precise) or cha (conservative)")
-	fs.BoolVar(&o.FailOpen, "fail-open", o.FailOpen, `select "all" when a changed function reaches no annotated entry point`)
-	fs.Var((*listFlag)(&o.AllOn), "all-on", "changed paths in --dir that select every feature (dir/ prefix, path or glob)")
-	fs.Var((*listFlag)(&o.Ignore), "ignore", "changed paths in --dir to ignore (dir/ prefix, path or glob)")
-	fs.Parse(args)
+	fs.StringVar(&f.o.Algo, "algo", f.o.Algo, "call graph: vta (precise) or cha (conservative)")
+	fs.BoolVar(&f.o.FailOpen, "fail-open", f.o.FailOpen, `select "all" when a changed function reaches no annotated entry point`)
+	fs.Var((*listFlag)(&f.o.AllOn), "all-on", "changed paths in --dir that select every feature (dir/ prefix, path or glob)")
+	fs.Var((*listFlag)(&f.o.Ignore), "ignore", "changed paths in --dir to ignore (dir/ prefix, path or glob)")
+	o, err := f.options(args)
+	if err != nil {
+		return err
+	}
 
 	var d *testscope.Diff
-	var err error
 	if *worktree {
 		d, err = testscope.GitWorktreeDiff(o.Dir, *base)
 	} else {
@@ -107,11 +151,14 @@ func runSelect(args []string) error {
 }
 
 func runLint(args []string) error {
-	o := testscope.DefaultOptions()
 	fs := flag.NewFlagSet("lint", flag.ExitOnError)
-	commonFlags(fs, &o)
-	fs.Var((*listFlag)(&o.EntryPkgs), "entry-pkgs", "packages, relative to the module path, whose exported methods must be annotated")
-	fs.Parse(args)
+	o, err := newOptionFlags(fs).options(args)
+	if err != nil {
+		return err
+	}
+	if len(o.EntryPkgs) == 0 {
+		fmt.Fprintln(os.Stderr, "testscope: no entry packages configured (entry_pkgs in "+testscope.ConfigFile+" or --entry-pkgs); only checking tags")
+	}
 
 	report, err := testscope.Lint(o)
 	if err != nil {

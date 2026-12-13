@@ -1,0 +1,21 @@
+# testscope settings for this module. Command-line flags override them.
+
+# Exported methods in these packages are entry points and must carry
+# //ci:feature. Relative to the module path:
+#   grpc               exactly grpc
+#   grpc/...           grpc and every package below it
+#   internal/*/handler a glob, matched per path segment
+entry_pkgs:
+  - grpc/...
+  - worker/...
+
+# Changed paths that select every feature.
+all_on:
+  - go.mod
+  - go.sum
+  - store/pg/migrations/
+
+# features_file: features.txt   # known tags (default)
+# algo: vta                     # or cha
+# fail_open: true
+# ignore: []
