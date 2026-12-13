@@ -1,0 +1,6 @@
+# Known feature tags. `testscope` fails on any //ci:feature tag not listed here.
+# "all" is built in: it selects every feature.
+user
+billing
+payment
+notification

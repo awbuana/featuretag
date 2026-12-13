@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 2 * * *" # nightly full run: the safety net for anything the call graph misses
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: tools/testscope/go.sum
+      - run: go vet ./...
+      - run: go test $(go list ./... | grep -v /e2e)
+      - run: go test -C tools/testscope ./...
+
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      features: ${{ steps.select.outputs.features }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the diff needs the base branch history
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: tools/testscope/go.sum
+      - name: Check //ci:feature annotations
+        run: go run -C tools/testscope . lint
+      - name: Select features
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            features=$(go run -C tools/testscope . select --base "origin/${{ github.base_ref }}" --explain)
+          else
+            features=all # main and nightly always run everything
+          fi
+          echo "features=$features" >> "$GITHUB_OUTPUT"
+          echo "Selected features: \`${features:-none}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  e2e:
+    needs: scope
+    if: needs.scope.outputs.features != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Feature suites (${{ needs.scope.outputs.features }})
+        run: go test ./e2e/... -v
+        env:
+          TESTSCOPE_FEATURES: ${{ needs.scope.outputs.features }}
