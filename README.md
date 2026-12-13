@@ -214,3 +214,7 @@ The walk selects every feature (`all`) in these cases:
 It has feature-gated e2e suites, and [`.github/workflows/ci.yml`](.github/workflows/ci.yml) wires
 it to `featuretag` the way your own repository would. `go test ./...` at the root runs `Select` and
 `Lint` against it.
+
+## License
+
+[MIT](LICENSE)
