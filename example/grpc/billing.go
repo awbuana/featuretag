@@ -3,8 +3,8 @@ package grpc
 import (
 	"context"
 
-	"github.com/awbuana/testscope/service"
-	"github.com/awbuana/testscope/store"
+	"github.com/awbuana/testscope/example/service"
+	"github.com/awbuana/testscope/example/store"
 )
 
 type BillingServer struct {

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/awbuana/testscope/service"
-	"github.com/awbuana/testscope/store"
+	"github.com/awbuana/testscope/example/service"
+	"github.com/awbuana/testscope/example/store"
 )
 
 type InvoicePaidConsumer struct {
