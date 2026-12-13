@@ -1,4 +1,4 @@
-package testscope
+package featuretag
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 
 // ConfigFile is the configuration file LoadOptions reads from the module
 // directory when no other file is named.
-const ConfigFile = ".testscope.yml"
+const ConfigFile = ".featuretag.yml"
 
 // fileConfig mirrors Options. Pointer and nil-slice fields tell "not set"
 // apart from an explicit zero value, so the file only overrides what it names.
@@ -31,7 +31,7 @@ type fileConfig struct {
 // configuration file: file if given (relative to dir), else ConfigFile when it
 // exists. Unknown keys are errors, so a typo cannot silently drop a setting.
 //
-//	# .testscope.yml
+//	# .featuretag.yml
 //	entry_pkgs: [grpc/..., worker]
 //	all_on: [go.mod, go.sum, store/pg/migrations/]
 func LoadOptions(dir, file string) (Options, error) {

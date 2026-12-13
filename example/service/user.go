@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/awbuana/testscope/example/store"
+	"github.com/awbuana/featuretag/example/store"
 )
 
 type UserService struct {

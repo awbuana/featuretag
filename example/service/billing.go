@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/awbuana/testscope/example/store"
+	"github.com/awbuana/featuretag/example/store"
 )
 
 // TopicInvoicePaid is consumed by worker.InvoicePaidConsumer. The call graph
 // cannot follow a message across the broker, which is why the consumer carries
-// its own //ci:feature directive.
+// its own //featuretag: annotation.
 const TopicInvoicePaid = "invoice.paid"
 
 type Publisher interface {

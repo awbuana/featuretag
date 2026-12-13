@@ -2,7 +2,7 @@
 //
 // In a real service these methods implement the protoc-generated XxxServer
 // interfaces. Plain request/response structs keep this POC free of codegen;
-// the //ci:feature directives work the same either way.
+// the //featuretag: annotations work the same either way.
 package grpc
 
 type RegisterUserRequest struct {

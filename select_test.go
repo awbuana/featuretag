@@ -1,4 +1,4 @@
-package testscope
+package featuretag
 
 import (
 	"bufio"
@@ -12,7 +12,7 @@ import (
 
 func exampleOptions(t *testing.T) Options {
 	t.Helper()
-	o, err := LoadOptions("example", "") // reads example/.testscope.yml
+	o, err := LoadOptions("example", "") // reads example/.featuretag.yml
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,9 +81,9 @@ func TestSelectPathRules(t *testing.T) {
 	}{
 		{"store/pg/migrations/002_soft_delete.sql", "all"}, // AllOn
 		{"go.mod", "all"},
-		{"README.md", ""},                // not Go, not in AllOn
-		{"e2e/features_test.go", ""},     // tests never seed
-		{"../cmd/testscope/main.go", ""}, // outside the module
+		{"README.md", ""},                 // not Go, not in AllOn
+		{"e2e/features_test.go", ""},      // tests never seed
+		{"../cmd/featuretag/main.go", ""}, // outside the module
 	}
 	for _, c := range cases {
 		abs := filepath.Join(dir, c.file)

@@ -1,4 +1,4 @@
-package testscope
+package featuretag
 
 import (
 	"fmt"
@@ -51,7 +51,7 @@ func Lint(opts Options) (*LintReport, error) {
 		if len(d.features) == 0 {
 			report.Problems = append(report.Problems, Problem{
 				Pos:     p.pos(d.ast.Pos()),
-				Message: fmt.Sprintf("%s has no %s directive", p.name(d.fn), DirectivePrefix),
+				Message: fmt.Sprintf("%s has no %s annotation", p.name(d.fn), Directive),
 			})
 		}
 	}

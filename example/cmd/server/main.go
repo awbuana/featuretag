@@ -10,10 +10,10 @@ import (
 	"database/sql"
 	"log"
 
-	"github.com/awbuana/testscope/example/grpc"
-	"github.com/awbuana/testscope/example/service"
-	"github.com/awbuana/testscope/example/store/pg"
-	"github.com/awbuana/testscope/example/worker"
+	"github.com/awbuana/featuretag/example/grpc"
+	"github.com/awbuana/featuretag/example/service"
+	"github.com/awbuana/featuretag/example/store/pg"
+	"github.com/awbuana/featuretag/example/worker"
 )
 
 type logPublisher struct{}

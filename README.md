@@ -1,9 +1,9 @@
-# testscope
+# featuretag
 
 Run only the e2e suites a change can affect, even when the change sits deep in the store layer.
 
-Annotate your entry points (RPC handlers, consumers, cron jobs) with `//ci:feature`. `testscope`
-does the following:
+Annotate your entry points (RPC handlers, consumers, cron jobs) with `//featuretag:<tags>`.
+`featuretag` then does the following:
 
 1. Maps a git diff to the Go functions it touches.
 2. Walks the call graph **backwards**, through interface calls, until it reaches the annotated
@@ -23,8 +23,8 @@ selected: billing,notification,user
 ## Install
 
 ```bash
-go install github.com/awbuana/testscope/cmd/testscope@latest   # CLI
-go get github.com/awbuana/testscope                             # library
+go install github.com/awbuana/featuretag/cmd/featuretag@latest   # CLI
+go get github.com/awbuana/featuretag                             # library
 ```
 
 ## Annotate entry points
@@ -32,17 +32,26 @@ go get github.com/awbuana/testscope                             # library
 ```go
 // PayInvoice handles /billing.v1.BillingService/PayInvoice.
 //
-//ci:feature billing
-//ci:feature payment
+//featuretag:billing,payment
 func (s *BillingServer) PayInvoice(ctx context.Context, req *PayInvoiceRequest) (*Empty, error) {
+
+// withTx runs fn in a transaction.
+//
+//featuretag:all // every write path goes through here
+func (d *DB) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 ```
 
-- **Placement.** There is no space after `//`, so gofmt treats the line as a directive: it keeps
-  the line at the end of the doc comment and godoc hides it.
-- **Several tags.** Separate tags with spaces or commas, or use several directive lines.
-- **`//ci:feature all`** is optional. Use it on shared code whose real blast radius is wider than
+The syntax follows golangci-lint's `//nolint:errcheck,gosec`:
+
+- **No space after `//`.** That makes the line a Go directive: gofmt keeps it at the end of the doc
+  comment and godoc hides it.
+- **Tags.** Comma-separated with no spaces, using lowercase letters, digits, `-` and `_`.
+- **Explanation.** Optional; put it after a second `//`.
+- **`//featuretag:all`** is optional. Use it on shared code whose real blast radius is wider than
   its call graph, such as a transaction helper or connection settings. Any change that reaches it
   selects every suite.
+- **Malformed annotations are errors.** `// featuretag:billing` (with a space), `Billing` or
+  `billing, payment` fail `lint` and `select`. A typo can't quietly drop an entry point.
 - **Any tag works by default.** To catch typos, list the allowed tags in a file and set
   `features_file`. Then any other tag is an error.
 
@@ -50,22 +59,22 @@ func (s *BillingServer) PayInvoice(ctx context.Context, req *PayInvoiceRequest) 
 
 ```bash
 # Features touched by this branch (stdout: "billing,payment", "all" or empty)
-testscope select --dir ./backend --base origin/main --explain
+featuretag select --dir ./backend --base origin/main --explain
 
 # Uncommitted changes only
-testscope select --dir ./backend --base HEAD --worktree
+featuretag select --dir ./backend --base HEAD --worktree
 
 # Fail when an entry point has no directive, or a tag is unknown
-testscope lint --dir ./backend
+featuretag lint --dir ./backend
 ```
 
 ## Configuration
 
-Put a `.testscope.yml` in the module root. Command-line flags override it, and anything it
+Put a `.featuretag.yml` in the module root. Command-line flags override it, and anything it
 leaves out keeps its default.
 
 ```yaml
-# Exported methods in these packages are entry points and must carry //ci:feature.
+# Exported methods in these packages are entry points and must carry //featuretag:.
 entry_pkgs:
   - grpc/...            # grpc and every package below it
   - worker              # exactly worker
@@ -83,7 +92,7 @@ features_file: features.txt
 ```
 
 Unknown keys are errors, so a typo can't silently turn a check off. Use `--config` to read
-another file. In Go, `testscope.LoadOptions(dir, "")` gives you the same merged `Options`.
+another file. In Go, `featuretag.LoadOptions(dir, "")` gives you the same merged `Options`.
 
 `entry_pkgs` patterns are relative to the module path:
 
@@ -98,7 +107,7 @@ another file. In Go, `testscope.LoadOptions(dir, "")` gives you the same merged 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--dir` | `.` | Go module to analyze. The flags below take paths relative to it. |
-| `--config` | `.testscope.yml` | Config file in `--dir`. If it's missing, the defaults apply. |
+| `--config` | `.featuretag.yml` | Config file in `--dir`. If it's missing, the defaults apply. |
 | `--entry-pkgs` | | Packages whose exported methods must be annotated (`lint`). |
 | `--base` / `--head` | `origin/main` / `HEAD` | Compare `base...head`, from the merge base. |
 | `--all-on` | `go.mod,go.sum,*.proto` | Changed paths that select every feature: a `dir/` prefix, a path or a glob. |
@@ -110,18 +119,18 @@ another file. In Go, `testscope.LoadOptions(dir, "")` gives you the same merged 
 ## Library
 
 ```go
-opts, err := testscope.LoadOptions("./backend", "") // defaults + ./backend/.testscope.yml
+opts, err := featuretag.LoadOptions("./backend", "") // defaults + ./backend/.featuretag.yml
 if err != nil { ... }
 
-diff, err := testscope.GitDiff(opts.Dir, "origin/main", "HEAD")
+diff, err := featuretag.GitDiff(opts.Dir, "origin/main", "HEAD")
 if err != nil { ... }
-sel, err := testscope.Select(opts, diff)
+sel, err := featuretag.Select(opts, diff)
 if err != nil { ... }
 
 sel.Explain(os.Stderr)
 fmt.Println(sel.All, sel.Features) // false [billing payment]
 
-report, err := testscope.Lint(opts) // checks opts.EntryPkgs; report.Problems lists missing/unknown tags
+report, err := featuretag.Lint(opts) // checks opts.EntryPkgs; report.Problems lists missing/unknown tags
 ```
 
 `Select` accepts any `*Diff`, so you can feed it from `ParseDiff` (raw `git diff --unified=0`
@@ -146,14 +155,14 @@ The walk selects every feature (`all`) in these cases:
 - A changed path matches `--all-on`.
 - A changed function reaches no annotated entry point (with `--fail-open`). Code that only `main`
   uses is the exception.
-- The change reaches a `//ci:feature all` function.
+- The change reaches a `//featuretag:all` function.
 
 ### Limitations
 
 - **Reflection and dynamic registration.** Static analysis can't see code reached through
   reflection or handlers registered dynamically. Keep a nightly full run.
 - **Async hops.** The walk can't follow a message across a broker, so every consumer needs its own
-  directive. `lint` enforces this for `entry_pkgs`.
+  annotation. `lint` enforces this for `entry_pkgs`.
 - **Untracked files.** `--worktree` doesn't include untracked files. Commit or `git add -N` them
   first.
 
@@ -161,5 +170,5 @@ The walk selects every feature (`all`) in these cases:
 
 [`example/`](example) is a small backend with the layout `grpc/ service/ store/ store/pg/ worker/`.
 It has feature-gated e2e suites, and [`.github/workflows/ci.yml`](.github/workflows/ci.yml) wires
-it to `testscope` the way your own repository would. `go test ./...` at the root runs `Select` and
+it to `featuretag` the way your own repository would. `go test ./...` at the root runs `Select` and
 `Lint` against it.

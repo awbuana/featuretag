@@ -1,4 +1,4 @@
-package testscope
+package featuretag
 
 import (
 	"fmt"
@@ -40,6 +40,7 @@ type decl struct {
 	ast      *ast.FuncDecl
 	features []string
 	featPos  token.Pos
+	annoErrs []annoProblem
 
 	objs []types.Object // type, var and const specs
 }
@@ -107,7 +108,8 @@ func (p *program) index(pkg *packages.Package, f *ast.File) {
 				continue
 			}
 			x := &decl{fn: fn, ast: d}
-			x.features, x.featPos = parseDirective(d.Doc)
+			a := parseAnnotation(d.Doc)
+			x.features, x.featPos, x.annoErrs = a.tags, a.pos, a.problems
 			add(x, d.Doc, d.Pos(), d.End())
 			p.funcs[fn] = x
 		case *ast.GenDecl:
@@ -269,7 +271,7 @@ type hit struct {
 }
 
 // walk searches breadth-first through callers of fn and stops at each
-// function carrying //ci:feature, fn itself included.
+// function carrying featuretag, fn itself included.
 func (p *program) walk(cg *callgraph.Graph, fn *ssa.Function) []hit {
 	type item struct {
 		fn   *ssa.Function
@@ -335,13 +337,17 @@ func (p *program) featuresOf(fn *ssa.Function) []string {
 	return nil
 }
 
-// validate reports directives that name a feature missing from known.
+// validate reports malformed annotations, and tags missing from known when
+// a features file is in use.
 func (p *program) validate(known map[string]bool) []Problem {
-	if known == nil {
-		return nil
-	}
 	var problems []Problem
 	for _, d := range p.funcs {
+		for _, e := range d.annoErrs {
+			problems = append(problems, Problem{Pos: p.pos(e.pos), Message: e.msg})
+		}
+		if known == nil {
+			continue
+		}
 		for _, f := range d.features {
 			if f != AllFeatures && !known[f] {
 				problems = append(problems, Problem{

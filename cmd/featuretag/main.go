@@ -1,10 +1,10 @@
-// Command testscope prints the feature test suites a change needs, and checks
-// that every entry point carries a //ci:feature directive.
+// Command featuretag prints the feature test suites a change needs, and checks
+// that every entry point carries a //featuretag: annotation.
 //
-//	go install github.com/awbuana/testscope/cmd/testscope@latest
+//	go install github.com/awbuana/featuretag/cmd/featuretag@latest
 //
-//	testscope select --dir ./backend --base origin/main --explain
-//	testscope lint   --dir ./backend   # entry_pkgs from ./backend/.testscope.yml
+//	featuretag select --dir ./backend --base origin/main --explain
+//	featuretag lint   --dir ./backend   # entry_pkgs from ./backend/.featuretag.yml
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/awbuana/testscope"
+	"github.com/awbuana/featuretag"
 )
 
 func main() {
@@ -35,20 +35,20 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "testscope:", err)
+		fmt.Fprintln(os.Stderr, "featuretag:", err)
 		os.Exit(1)
 	}
 }
 
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
-  testscope select [--base ref] [--head ref | --worktree] [--explain] [flags]
-  testscope lint [--entry-pkgs grpc/...,worker] [flags]
+  featuretag select [--base ref] [--head ref | --worktree] [--explain] [flags]
+  featuretag lint [--entry-pkgs grpc/...,worker] [flags]
 
-Settings come from flags, then <dir>/.testscope.yml, then defaults.
+Settings come from flags, then <dir>/.featuretag.yml, then defaults.
 
 select prints the features to test: a comma-separated list, "all", or an
-empty line when the change reaches no feature. Run "testscope <cmd> -h" for flags.
+empty line when the change reaches no feature. Run "featuretag <cmd> -h" for flags.
 `)
 }
 
@@ -69,17 +69,17 @@ func (l *listFlag) Set(s string) error {
 
 // optionFlags binds the Options fields to flags. Settings come from, in
 // order of precedence: flags given on the command line, the module's
-// .testscope.yml (or --config), then testscope.DefaultOptions.
+// .featuretag.yml (or --config), then featuretag.DefaultOptions.
 type optionFlags struct {
 	fs     *flag.FlagSet
 	config string
-	o      testscope.Options // flag values; only the ones set are applied
+	o      featuretag.Options // flag values; only the ones set are applied
 }
 
 func newOptionFlags(fs *flag.FlagSet) *optionFlags {
-	f := &optionFlags{fs: fs, o: testscope.DefaultOptions()}
+	f := &optionFlags{fs: fs, o: featuretag.DefaultOptions()}
 	fs.StringVar(&f.o.Dir, "dir", f.o.Dir, "Go module to analyze")
-	fs.StringVar(&f.config, "config", "", "config file, relative to --dir (default "+testscope.ConfigFile+" if present)")
+	fs.StringVar(&f.config, "config", "", "config file, relative to --dir (default "+featuretag.ConfigFile+" if present)")
 	fs.Var((*listFlag)(&f.o.Patterns), "pkgs", "comma-separated package patterns to load")
 	fs.StringVar(&f.o.FeaturesFile, "features", f.o.FeaturesFile, "file in --dir listing the allowed feature tags (default: allow any tag)")
 	fs.Var((*listFlag)(&f.o.EntryPkgs), "entry-pkgs", "packages whose exported methods must be annotated: grpc, grpc/..., internal/*/handler")
@@ -87,9 +87,9 @@ func newOptionFlags(fs *flag.FlagSet) *optionFlags {
 }
 
 // options parses args and resolves the final Options.
-func (f *optionFlags) options(args []string) (testscope.Options, error) {
+func (f *optionFlags) options(args []string) (featuretag.Options, error) {
 	f.fs.Parse(args)
-	o, err := testscope.LoadOptions(f.o.Dir, f.config)
+	o, err := featuretag.LoadOptions(f.o.Dir, f.config)
 	if err != nil {
 		return o, err
 	}
@@ -130,16 +130,16 @@ func runSelect(args []string) error {
 		return err
 	}
 
-	var d *testscope.Diff
+	var d *featuretag.Diff
 	if *worktree {
-		d, err = testscope.GitWorktreeDiff(o.Dir, *base)
+		d, err = featuretag.GitWorktreeDiff(o.Dir, *base)
 	} else {
-		d, err = testscope.GitDiff(o.Dir, *base, *head)
+		d, err = featuretag.GitDiff(o.Dir, *base, *head)
 	}
 	if err != nil {
 		return err
 	}
-	sel, err := testscope.Select(o, d)
+	sel, err := featuretag.Select(o, d)
 	if err != nil {
 		return err
 	}
@@ -157,10 +157,10 @@ func runLint(args []string) error {
 		return err
 	}
 	if len(o.EntryPkgs) == 0 {
-		fmt.Fprintln(os.Stderr, "testscope: no entry packages configured (entry_pkgs in "+testscope.ConfigFile+" or --entry-pkgs); only checking tags")
+		fmt.Fprintln(os.Stderr, "featuretag: no entry packages configured (entry_pkgs in "+featuretag.ConfigFile+" or --entry-pkgs); only checking tags")
 	}
 
-	report, err := testscope.Lint(o)
+	report, err := featuretag.Lint(o)
 	if err != nil {
 		return err
 	}
@@ -170,6 +170,6 @@ func runLint(args []string) error {
 	if n := len(report.Problems); n > 0 {
 		return fmt.Errorf("%d annotation problem(s)", n)
 	}
-	fmt.Fprintf(os.Stderr, "testscope: %d entry points annotated\n", report.EntryPoints)
+	fmt.Fprintf(os.Stderr, "featuretag: %d entry points annotated\n", report.EntryPoints)
 	return nil
 }

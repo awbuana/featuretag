@@ -1,5 +1,5 @@
-# Allowed feature tags (enabled by features_file in .testscope.yml).
-# testscope fails on any //ci:feature tag not listed here.
+# Allowed feature tags (enabled by features_file in .featuretag.yml).
+# featuretag fails on any //featuretag: tag not listed here.
 # "all" is built in: it selects every feature.
 user
 billing

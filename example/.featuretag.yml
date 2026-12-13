@@ -1,7 +1,7 @@
-# testscope settings for this module. Command-line flags override them.
+# featuretag settings for this module. Command-line flags override them.
 
-# Exported methods in these packages are entry points and must carry
-# //ci:feature. Relative to the module path:
+# Exported methods in these packages are entry points and must carry a
+# //featuretag: annotation. Relative to the module path:
 #   grpc               exactly grpc
 #   grpc/...           grpc and every package below it
 #   internal/*/handler a glob, matched per path segment

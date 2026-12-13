@@ -1,3 +1,3 @@
-module github.com/awbuana/testscope/example
+module github.com/awbuana/featuretag/example
 
 go 1.20

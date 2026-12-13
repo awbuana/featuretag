@@ -1,4 +1,4 @@
-module github.com/awbuana/testscope
+module github.com/awbuana/featuretag
 
 go 1.20
 

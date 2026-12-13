@@ -1,4 +1,4 @@
-package testscope
+package featuretag
 
 import (
 	"fmt"
@@ -143,7 +143,7 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 			t.Paths = append(t.Paths, path)
 			for _, f := range h.features {
 				if f == AllFeatures {
-					sel.selectAll(p.name(h.entry) + " is tagged " + DirectivePrefix + " " + AllFeatures)
+					sel.selectAll(p.name(h.entry) + " is tagged " + Directive + AllFeatures)
 				} else {
 					features[f] = true
 				}
@@ -158,7 +158,7 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 	return nil
 }
 
-// AnnotationError reports directives that name unknown features.
+// AnnotationError reports malformed annotations and tags missing from the features file.
 type AnnotationError struct {
 	Problems []Problem
 }

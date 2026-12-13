@@ -18,7 +18,7 @@ jobs:
       - run: go vet ./...
       - run: go test ./... # includes Select/Lint runs against ./example
 
-  # The rest shows how a backend repository would use testscope, with
+  # The rest shows how a backend repository would use featuretag, with
   # ./example standing in for that backend.
   example-scope:
     runs-on: ubuntu-latest
@@ -31,16 +31,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # In your own repository: go install github.com/awbuana/testscope/cmd/testscope@latest
-      - run: go build -o "$RUNNER_TEMP/testscope" ./cmd/testscope
-      # Settings (entry_pkgs, all_on) come from example/.testscope.yml.
-      - name: Check //ci:feature annotations
-        run: $RUNNER_TEMP/testscope lint --dir example
+      # In your own repository: go install github.com/awbuana/featuretag/cmd/featuretag@latest
+      - run: go build -o "$RUNNER_TEMP/featuretag" ./cmd/featuretag
+      # Settings (entry_pkgs, all_on) come from example/.featuretag.yml.
+      - name: Check featuretag annotations
+        run: $RUNNER_TEMP/featuretag lint --dir example
       - name: Select features
         id: select
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            features=$("$RUNNER_TEMP/testscope" select --dir example \
+            features=$("$RUNNER_TEMP/featuretag" select --dir example \
               --base "origin/${{ github.base_ref }}" --explain)
           else
             features=all # main and nightly always run everything
@@ -62,4 +62,4 @@ jobs:
         run: go vet ./... && go test ./e2e/... -v
         working-directory: example
         env:
-          TESTSCOPE_FEATURES: ${{ needs.example-scope.outputs.features }}
+          FEATURETAG_FEATURES: ${{ needs.example-scope.outputs.features }}

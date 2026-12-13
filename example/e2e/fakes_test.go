@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/awbuana/testscope/example/store"
+	"github.com/awbuana/featuretag/example/store"
 )
 
 // memStore stands in for Postgres so the suites run without a database. A

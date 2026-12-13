@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/awbuana/testscope/example/store"
+	"github.com/awbuana/featuretag/example/store"
 )
 
 var (
@@ -25,7 +25,7 @@ func New(db *sql.DB) *DB {
 // withTx runs fn inside a transaction. Every write path goes through it, so a
 // change here can break any feature.
 //
-//ci:feature all
+//featuretag:all // every write path goes through here
 func (d *DB) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {

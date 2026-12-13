@@ -1,4 +1,4 @@
-package testscope
+package featuretag
 
 import (
 	"go/ast"
@@ -7,32 +7,61 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestParseDirective(t *testing.T) {
-	src := `package p
+func TestParseAnnotation(t *testing.T) {
+	cases := []struct {
+		name    string
+		comment string
+		tags    []string
+		problem string // substring; "" means no problem
+	}{
+		{"single", "//featuretag:billing", []string{"billing"}, ""},
+		{"several", "//featuretag:billing,payment", []string{"billing", "payment"}, ""},
+		{"explanation", "//featuretag:all // shared tx helper", []string{"all"}, ""},
+		{"digits and dashes", "//featuretag:v2-api,user_admin", []string{"v2-api", "user_admin"}, ""},
+		{"space after //", "// featuretag:billing", nil, "without a space"},
+		{"space after //, tab", "//\tfeaturetag:billing", nil, "without a space"},
+		{"space between tags", "//featuretag:billing, payment", nil, "comma-separated without spaces"},
+		{"uppercase", "//featuretag:Billing", nil, `invalid tag "Billing"`},
+		{"empty tag", "//featuretag:billing,,payment", nil, `invalid tag ""`},
+		{"no tags", "//featuretag:", nil, "no tags"},
+		{"other directive", "//go:generate stringer", nil, ""},
+		{"prose", "// featuretags are listed in features.txt", nil, ""},
+		{"similar name", "//featuretags:billing", nil, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := "package p\n\n// F does a thing.\n//\n" + c.comment + "\nfunc F() {}\n"
+			f, err := parser.ParseFile(token.NewFileSet(), "p.go", src, parser.ParseComments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := parseAnnotation(f.Decls[0].(*ast.FuncDecl).Doc)
+			if !reflect.DeepEqual(a.tags, c.tags) {
+				t.Errorf("tags: got %v, want %v", a.tags, c.tags)
+			}
+			switch {
+			case c.problem == "" && len(a.problems) > 0:
+				t.Errorf("unexpected problem: %s", a.problems[0].msg)
+			case c.problem != "" && (len(a.problems) != 1 || !strings.Contains(a.problems[0].msg, c.problem)):
+				t.Errorf("problems: got %v, want one containing %q", a.problems, c.problem)
+			}
+		})
+	}
+}
 
-// A does a thing.
-//
-//ci:feature billing
-//ci:feature payment, notification
-//ci:featureflag ignored
-func A() {}
-
-// B has no directive.
-func B() {}
-`
+func TestDirectiveIsGoDirective(t *testing.T) {
+	// gofmt keeps Go directives out of the doc text; check go/ast agrees.
+	src := "package p\n\n// F does a thing.\n//\n//featuretag:billing,payment\nfunc F() {}\n"
 	f, err := parser.ParseFile(token.NewFileSet(), "p.go", src, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"billing", "payment", "notification"}
-	if got := ParseDirective(f.Decls[0].(*ast.FuncDecl).Doc); !reflect.DeepEqual(got, want) {
-		t.Errorf("A: got %v, want %v", got, want)
-	}
-	if got := ParseDirective(f.Decls[1].(*ast.FuncDecl).Doc); got != nil {
-		t.Errorf("B: got %v, want none", got)
+	if got := f.Decls[0].(*ast.FuncDecl).Doc.Text(); got != "F does a thing.\n" {
+		t.Errorf("doc text = %q; the annotation should be hidden as a directive", got)
 	}
 }
 

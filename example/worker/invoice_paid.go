@@ -1,5 +1,5 @@
 // Package worker holds message consumers: entry points that have no proto
-// definition, so they are annotated with //ci:feature comments.
+// definition, so they are annotated with //featuretag: comments.
 package worker
 
 import (
@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/awbuana/testscope/example/service"
-	"github.com/awbuana/testscope/example/store"
+	"github.com/awbuana/featuretag/example/service"
+	"github.com/awbuana/featuretag/example/store"
 )
 
 type InvoicePaidConsumer struct {
@@ -22,7 +22,7 @@ func NewInvoicePaidConsumer(invoices store.InvoiceStore, notifier *service.Notif
 
 // Handle consumes service.TopicInvoicePaid events.
 //
-//ci:feature notification
+//featuretag:notification
 func (c *InvoicePaidConsumer) Handle(ctx context.Context, payload []byte) error {
 	id, err := strconv.ParseInt(string(payload), 10, 64)
 	if err != nil {
