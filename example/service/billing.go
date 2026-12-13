@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/awbuana/testscope/store"
+	"github.com/awbuana/testscope/example/store"
 )
 
 // TopicInvoicePaid is consumed by worker.InvoicePaidConsumer. The call graph

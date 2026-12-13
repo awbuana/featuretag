@@ -1,4 +1,4 @@
-package main
+package testscope
 
 import (
 	"fmt"
@@ -107,7 +107,7 @@ func (p *program) index(pkg *packages.Package, f *ast.File) {
 				continue
 			}
 			x := &decl{fn: fn, ast: d}
-			x.features, x.featPos = parseFeatures(d.Doc)
+			x.features, x.featPos = parseDirective(d.Doc)
 			add(x, d.Doc, d.Pos(), d.End())
 			p.funcs[fn] = x
 		case *ast.GenDecl:
@@ -171,7 +171,7 @@ type seed struct {
 // function is a seed; a changed type, var or const makes every function that
 // references it (or, for a struct or interface, its fields or methods) a seed.
 // Files the loaded packages do not contain come back in unmapped.
-func (p *program) seeds(repo string, cs *changeSet, files []string) (seeds []seed, unmapped []string) {
+func (p *program) seeds(d *Diff, files []string) (seeds []seed, unmapped []string) {
 	byFn := map[*ssa.Function]string{}
 	addSeed := func(fn *ssa.Function, reason string) {
 		if _, ok := byFn[fn]; !ok {
@@ -181,21 +181,21 @@ func (p *program) seeds(repo string, cs *changeSet, files []string) (seeds []see
 	changedObjs := map[types.Object]string{}
 
 	for _, f := range files {
-		decls, ok := p.byFile[realPath(filepath.Join(repo, f))]
+		decls, ok := p.byFile[f]
 		if !ok {
-			unmapped = append(unmapped, f+" is not in the loaded packages")
+			unmapped = append(unmapped, p.rel(f)+" is not in the loaded packages")
 			continue
 		}
-		for _, r := range cs.lines[f] {
-			for _, d := range decls {
-				if d.start > r.end || d.end < r.start {
+		for _, r := range d.Lines[f] {
+			for _, x := range decls {
+				if x.start > r.End || x.end < r.Start {
 					continue
 				}
-				where := fmt.Sprintf("%s:%d", f, maxInt(d.start, r.start))
-				if d.fn != nil {
-					addSeed(d.fn, "changed at "+where)
+				where := fmt.Sprintf("%s:%d", p.rel(f), maxInt(x.start, r.Start))
+				if x.fn != nil {
+					addSeed(x.fn, "changed at "+where)
 				}
-				for _, o := range expand(d.objs) {
+				for _, o := range expand(x.objs) {
 					changedObjs[o] = fmt.Sprintf("uses %s, changed at %s", o.Name(), where)
 				}
 			}
@@ -336,30 +336,38 @@ func (p *program) featuresOf(fn *ssa.Function) []string {
 }
 
 // validate reports directives that name a feature missing from known.
-func (p *program) validate(known map[string]bool) []string {
+func (p *program) validate(known map[string]bool) []Problem {
 	if known == nil {
 		return nil
 	}
-	var problems []string
+	var problems []Problem
 	for _, d := range p.funcs {
 		for _, f := range d.features {
-			if f != allFeatures && !known[f] {
-				problems = append(problems, fmt.Sprintf("%s: unknown feature %q on %s (add it to features.txt)",
-					p.pos(d.featPos), f, p.name(d.fn)))
+			if f != AllFeatures && !known[f] {
+				problems = append(problems, Problem{
+					Pos:     p.pos(d.featPos),
+					Message: fmt.Sprintf("unknown feature %q on %s (add it to the features file)", f, p.name(d.fn)),
+				})
 			}
 		}
 	}
-	sort.Strings(problems)
+	sortProblems(problems)
 	return problems
 }
 
 // pos prints a position relative to the analyzed directory.
 func (p *program) pos(pos token.Pos) string {
 	position := p.fset.Position(pos)
-	if rel, err := filepath.Rel(p.dir, realPath(position.Filename)); err == nil {
-		position.Filename = rel
-	}
+	position.Filename = p.rel(realPath(position.Filename))
 	return position.String()
+}
+
+// rel returns an absolute path relative to the analyzed directory.
+func (p *program) rel(abs string) string {
+	if r, err := filepath.Rel(p.dir, abs); err == nil {
+		return filepath.ToSlash(r)
+	}
+	return abs
 }
 
 // name prints fn without the module path: (*store/pg.DB).GetUser.
@@ -383,4 +391,10 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// isMain reports whether fn belongs to package main, whose wiring no feature
+// test exercises on its own.
+func isMain(fn *ssa.Function) bool {
+	return fn.Pkg != nil && fn.Pkg.Pkg.Name() == "main"
 }

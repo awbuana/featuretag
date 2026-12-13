@@ -1,14 +1,15 @@
-package main
+package testscope
 
 import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
 
-func TestParseFeatures(t *testing.T) {
+func TestParseDirective(t *testing.T) {
 	src := `package p
 
 // A does a thing.
@@ -25,12 +26,11 @@ func B() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := parseFeatures(f.Decls[0].(*ast.FuncDecl).Doc)
 	want := []string{"billing", "payment", "notification"}
-	if !reflect.DeepEqual(got, want) {
+	if got := ParseDirective(f.Decls[0].(*ast.FuncDecl).Doc); !reflect.DeepEqual(got, want) {
 		t.Errorf("A: got %v, want %v", got, want)
 	}
-	if got, _ := parseFeatures(f.Decls[1].(*ast.FuncDecl).Doc); got != nil {
+	if got := ParseDirective(f.Decls[1].(*ast.FuncDecl).Doc); got != nil {
 		t.Errorf("B: got %v, want none", got)
 	}
 }
@@ -51,15 +51,16 @@ deleted file mode 100644
 +++ /dev/null
 @@ -1,5 +0,0 @@
 `
-	cs := parseDiff(diff)
-	if want := []string{"store/pg/user.go", "gone.go"}; !reflect.DeepEqual(cs.files, want) {
-		t.Errorf("files: got %v, want %v", cs.files, want)
+	root := t.TempDir()
+	d := ParseDiff(diff, root)
+	user, gone := filepath.Join(realPath(root), "store/pg/user.go"), filepath.Join(realPath(root), "gone.go")
+	if want := []string{user, gone}; !reflect.DeepEqual(d.Files, want) {
+		t.Errorf("files: got %v, want %v", d.Files, want)
 	}
-	want := []lineRange{{12, 13}, {31, 32}}
-	if got := cs.lines["store/pg/user.go"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("lines: got %v, want %v", got, want)
+	if want := []LineRange{{12, 13}, {31, 32}}; !reflect.DeepEqual(d.Lines[user], want) {
+		t.Errorf("lines: got %v, want %v", d.Lines[user], want)
 	}
-	if _, ok := cs.lines["gone.go"]; ok {
+	if _, ok := d.Lines[gone]; ok {
 		t.Error("deleted file should have no line ranges")
 	}
 }
@@ -72,8 +73,9 @@ func TestMatchPath(t *testing.T) {
 		{"store/pg/migrations/", "store/pg/migrations/002_x.sql", true},
 		{"store/pg/migrations/", "store/pg/user.go", false},
 		{"go.mod", "go.mod", true},
-		{"go.mod", "tools/testscope/go.mod", false},
+		{"go.mod", "tools/x/go.mod", false},
 		{"*.proto", "proto/billing/v1/billing.proto", true},
+		{"proto/*.proto", "proto/billing/v1/billing.proto", false},
 		{"*.md", "README.md", true},
 	}
 	for _, c := range cases {

@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/awbuana/testscope/grpc"
-	"github.com/awbuana/testscope/service"
-	"github.com/awbuana/testscope/store"
-	"github.com/awbuana/testscope/worker"
+	"github.com/awbuana/testscope/example/grpc"
+	"github.com/awbuana/testscope/example/service"
+	"github.com/awbuana/testscope/example/store"
+	"github.com/awbuana/testscope/example/worker"
 )
 
 type app struct {

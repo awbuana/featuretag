@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/awbuana/testscope/store"
+	"github.com/awbuana/testscope/example/store"
 )
 
 type Sender interface {

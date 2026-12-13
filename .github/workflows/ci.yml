@@ -8,19 +8,19 @@ on:
     - cron: "0 2 * * *" # nightly full run: the safety net for anything the call graph misses
 
 jobs:
-  unit:
+  library:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: tools/testscope/go.sum
       - run: go vet ./...
-      - run: go test $(go list ./... | grep -v /e2e)
-      - run: go test -C tools/testscope ./...
+      - run: go test ./... # includes Select/Lint runs against ./example
 
-  scope:
+  # The rest shows how a backend repository would use testscope, with
+  # ./example standing in for that backend.
+  example-scope:
     runs-on: ubuntu-latest
     outputs:
       features: ${{ steps.select.outputs.features }}
@@ -31,31 +31,36 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: tools/testscope/go.sum
+      # In your own repository: go install github.com/awbuana/testscope/cmd/testscope@latest
+      - run: go build -o "$RUNNER_TEMP/testscope" ./cmd/testscope
       - name: Check //ci:feature annotations
-        run: go run -C tools/testscope . lint
+        run: $RUNNER_TEMP/testscope lint --dir example --entry-pkgs grpc,worker
       - name: Select features
         id: select
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            features=$(go run -C tools/testscope . select --base "origin/${{ github.base_ref }}" --explain)
+            features=$("$RUNNER_TEMP/testscope" select --dir example \
+              --base "origin/${{ github.base_ref }}" \
+              --all-on go.mod,go.sum,store/pg/migrations/ \
+              --explain)
           else
             features=all # main and nightly always run everything
           fi
           echo "features=$features" >> "$GITHUB_OUTPUT"
           echo "Selected features: \`${features:-none}\`" >> "$GITHUB_STEP_SUMMARY"
 
-  e2e:
-    needs: scope
-    if: needs.scope.outputs.features != ''
+  example-e2e:
+    needs: example-scope
+    if: needs.example-scope.outputs.features != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-          cache-dependency-path: tools/testscope/go.sum
-      - name: Feature suites (${{ needs.scope.outputs.features }})
-        run: go test ./e2e/... -v
+          go-version-file: example/go.mod
+          cache-dependency-path: go.sum
+      - name: Feature suites (${{ needs.example-scope.outputs.features }})
+        run: go vet ./... && go test ./e2e/... -v
+        working-directory: example
         env:
-          TESTSCOPE_FEATURES: ${{ needs.scope.outputs.features }}
+          TESTSCOPE_FEATURES: ${{ needs.example-scope.outputs.features }}

@@ -1,42 +1,47 @@
-package main
+package testscope
 
 import (
 	"bytes"
 	"fmt"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
-type lineRange struct{ start, end int }
+// LineRange is an inclusive range of line numbers.
+type LineRange struct{ Start, End int }
 
-// changeSet is what a diff touched, keyed by repository-relative path.
-type changeSet struct {
-	files []string
-	lines map[string][]lineRange // line ranges in the new version of each file
+// Diff is what a change touched. Paths are absolute.
+type Diff struct {
+	Files []string               // every changed file, deleted ones included
+	Lines map[string][]LineRange // changed lines in the new version of each file
 }
 
-func repoRoot() (string, error) {
-	out, err := git("", "rev-parse", "--show-toplevel")
-	return strings.TrimSpace(out), err
+// GitDiff returns the changes on head since its merge base with base, as
+// "git diff base...head" shows them. dir is any directory in the repository.
+func GitDiff(dir, base, head string) (*Diff, error) {
+	return gitDiff(dir, base+"..."+head)
 }
 
-// gitChanges diffs the merge base of base and head against head, or against
-// the working tree when worktree is set.
-func gitChanges(repo, base, head string, worktree bool) (*changeSet, error) {
-	args := []string{"diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames"}
-	if worktree {
-		args = append(args, base)
-	} else {
-		args = append(args, base+"..."+head)
-	}
-	out, err := git(repo, args...)
+// GitWorktreeDiff returns the changes in the working tree relative to base.
+// Untracked files are not included.
+func GitWorktreeDiff(dir, base string) (*Diff, error) {
+	return gitDiff(dir, base)
+}
+
+func gitDiff(dir, rev string) (*Diff, error) {
+	root, err := git(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, err
 	}
-	return parseDiff(out), nil
+	out, err := git(dir, "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", rev)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDiff(out, strings.TrimSpace(root)), nil
 }
 
 func git(dir string, args ...string) (string, error) {
@@ -53,21 +58,23 @@ func git(dir string, args ...string) (string, error) {
 
 var hunkRE = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
-// parseDiff reads `git diff --unified=0` output.
-func parseDiff(diff string) *changeSet {
-	cs := &changeSet{lines: map[string][]lineRange{}}
+// ParseDiff reads "git diff --unified=0" output whose paths are relative to
+// root, normally the repository root.
+func ParseDiff(text, root string) *Diff {
+	root = realPath(root)
+	d := &Diff{Lines: map[string][]LineRange{}}
 	cur := ""
-	for _, line := range strings.Split(diff, "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			cur = ""
 			if i := strings.LastIndex(line, " b/"); i >= 0 {
-				cs.files = append(cs.files, line[i+3:])
+				d.Files = append(d.Files, filepath.Join(root, line[i+3:]))
 			}
 		case strings.HasPrefix(line, "+++ "):
 			cur = "" // deleted file: nothing in the new tree to map
 			if p := strings.TrimPrefix(line, "+++ "); strings.HasPrefix(p, "b/") {
-				cur = p[2:]
+				cur = filepath.Join(root, p[2:])
 			}
 		case strings.HasPrefix(line, "@@ ") && cur != "":
 			m := hunkRE.FindStringSubmatch(line)
@@ -79,19 +86,19 @@ func parseDiff(diff string) *changeSet {
 			if m[2] != "" {
 				count, _ = strconv.Atoi(m[2])
 			}
-			r := lineRange{start, start + count - 1}
+			r := LineRange{start, start + count - 1}
 			if count == 0 {
 				// Pure deletion after line `start`: blame the lines around the gap.
-				r = lineRange{start, start + 1}
+				r = LineRange{start, start + 1}
 			}
-			cs.lines[cur] = append(cs.lines[cur], r)
+			d.Lines[cur] = append(d.Lines[cur], r)
 		}
 	}
-	return cs
+	return d
 }
 
-// matchPath reports whether repository-relative path p matches pattern: a
-// directory prefix ending in "/", an exact path, or a glob. A glob without
+// matchPath reports whether slash-separated relative path p matches pattern:
+// a directory prefix ending in "/", an exact path, or a glob. A glob without
 // "/" (such as *.proto) matches the base name in any directory.
 func matchPath(pattern, p string) bool {
 	if strings.HasSuffix(pattern, "/") {

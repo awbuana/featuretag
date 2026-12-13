@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/awbuana/testscope/store"
+	"github.com/awbuana/testscope/example/store"
 )
 
 func (d *DB) GetUser(ctx context.Context, id int64) (*store.User, error) {

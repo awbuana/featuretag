@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/awbuana/testscope/store"
+	"github.com/awbuana/testscope/example/store"
 )
 
 var (
