@@ -132,10 +132,7 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 	if err != nil {
 		return err
 	}
-	known, err := opts.knownFeatures(dir)
-	if err != nil {
-		return err
-	}
+	known := opts.knownFeatures()
 	scan, err := meta.scanModule(known, nil, false)
 	if err != nil {
 		return err
@@ -391,7 +388,7 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// AnnotationError reports malformed annotations and tags missing from the features file.
+// AnnotationError reports malformed annotations and tags missing from the configured features.
 type AnnotationError struct {
 	Problems []Problem
 }

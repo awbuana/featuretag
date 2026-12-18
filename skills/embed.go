@@ -34,12 +34,13 @@ const (
 
 // InstallOptions configures [Install].
 type InstallOptions struct {
-	Dir      string // workspace root (ignored for global skill paths when Global is true)
-	Target   Target // "agy", "claude", or "all" (default "all")
-	Global   bool   // install into ~/.gemini/config/skills and/or ~/.claude/skills
-	WithRule bool   // write .agents/rules/featuretag.md and/or CLAUDE.md section
-	AgentsMD bool   // write/update idempotent featuretag section in root AGENTS.md (requires explicit user consent)
-	WithHook bool   // configure Stop lint hook (.agents/hooks.json / .claude/settings.json) and .git/hooks/pre-commit
+	Dir       string // workspace root (ignored for global skill paths when Global is true)
+	Target    Target // "agy", "claude", or "all" (default "all")
+	Global    bool   // install into ~/.gemini/config/skills and/or ~/.claude/skills
+	SkipSkill bool   // leave SKILL.md out; only write what the other options ask for
+	WithRule  bool   // write .agents/rules/featuretag.md and/or CLAUDE.md section
+	AgentsMD  bool   // write/update idempotent featuretag section in root AGENTS.md (requires explicit user consent)
+	WithHook  bool   // configure Stop lint hook (.agents/hooks.json / .claude/settings.json) and .git/hooks/pre-commit
 }
 
 // HasAgentsMDRule reports whether root AGENTS.md in dir already contains the
@@ -67,7 +68,7 @@ const ruleBody = `# featuretag Guidelines
 
 This repository uses ` + "`featuretag`" + ` to map Go changes to product features and Jira tickets.
 
-- **Annotate directly yourself & verify via CLI:** As the coding agent, write and maintain ` + "`//featuretag:<tags>[ // <JIRA-KEY>]`" + ` comments (no space after ` + "`//`" + `) directly in Go doc comments using your file-edit tools whenever you add, rename, or modify exported handlers/consumers in ` + "`entry_pkgs`" + ` (see ` + "`.featuretag.yml`" + `)—never leave controllers for the user to tag manually, and never run the interactive TUI (` + "`featuretag tui`" + `). Use the ` + "`featuretag`" + ` CLI (` + "`blast --format json`" + `, ` + "`annotate --format json`" + `, ` + "`lint`" + `; or ` + "`go run github.com/awbuana/featuretag/cmd/featuretag@latest ...`" + ` if not on ` + "`PATH`" + `) for deterministic call-graph checks and always finish with ` + "`featuretag lint`" + ` passing.
+- **Annotate directly yourself & verify via CLI:** As the coding agent, write and maintain ` + "`//featuretag:<tags>[ // <JIRA-KEY>]`" + ` comments (no space after ` + "`//`" + `) directly in Go doc comments using your file-edit tools whenever you add, rename, or modify handlers (exported methods taking a context.Context first) in ` + "`entry_pkgs`" + ` (see ` + "`.featuretag.yml`" + `)—never leave controllers for the user to tag manually, and never run the interactive TUI (` + "`featuretag tui`" + `). Use the ` + "`featuretag`" + ` CLI (` + "`blast --format json`" + `, ` + "`annotate --format json`" + `, ` + "`lint`" + `; or ` + "`go run github.com/awbuana/featuretag/cmd/featuretag@latest ...`" + ` if not on ` + "`PATH`" + `) for deterministic call-graph checks and always finish with ` + "`featuretag lint`" + ` passing.
 - **Mandatory / contract field changes:** Before or after making a field ` + "`X`" + ` mandatory, tightening validation, or changing semantics on an RPC/DTO/event struct ` + "`T`" + `, run ` + "`featuretag blast \"<T>.<X>\" --format json`" + ` to find every in-module RPC, worker, or cron process that reads ` + "`T.X`" + `, calls ` + "`Get<X>()`" + `, or constructs ` + "`T{...}`" + ` omitting ` + "`X`" + `, and grep wire keys (` + "`.proto`" + `, ` + "`json:\"...\"`" + `, event topics) across sibling processes so no downstream consumer breaks.
 - **Shared service/store blast radius:** Run ` + "`featuretag blast --worktree --base HEAD --format json`" + ` to inspect affected features, run targeted test suites, and directly annotate any ` + "`unannotated_entry_points`" + ` reached.
 - **Real Jira keys only:** Never invent fake Jira ticket keys; extract real keys from the prompt or Git branch/commits, or ask the user when ` + "`jira.require_ticket: true`" + ` is enabled.
@@ -116,7 +117,7 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 	wantAgy := target == TargetAll || target == TargetAgy
 	wantClaude := target == TargetAll || target == TargetClaude
 
-	if wantAgy {
+	if wantAgy && !opts.SkipSkill {
 		var skillPath string
 		if opts.Global {
 			skillPath = filepath.Join(home, ".gemini", "config", "skills", "featuretag", "SKILL.md")
@@ -128,7 +129,7 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 		}
 	}
 
-	if wantClaude {
+	if wantClaude && !opts.SkipSkill {
 		var skillPath string
 		if opts.Global {
 			skillPath = filepath.Join(home, ".claude", "skills", "featuretag", "SKILL.md")

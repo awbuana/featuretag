@@ -102,7 +102,8 @@ featuretag blast "DB.GetUser" --format json
 
 ## 3. Adding or Updating Entry Points (RPC / HTTP / Workers / Cron)
 
-Whenever you add or modify an exported method in `entry_pkgs` (check
+Whenever you add or modify a handler (an exported method whose first argument is
+`context.Context`) in `entry_pkgs` (check
 `.featuretag.yml`), add or update its `//featuretag:` directive in the method's
 doc comment.
 
@@ -121,10 +122,9 @@ func (s *BillingServer) PayInvoice(ctx context.Context, req *PayInvoiceRequest) 
 - **Tags (`^[a-z0-9][a-z0-9_-]*$`):** Comma-separated with **no spaces**
   (`billing,payment`), lowercase letters, digits, `-`, and `_`, starting with
   `a-z` or `0-9`.
-- **Check allowed tags first:** If `features_file` is set in `.featuretag.yml`
-  (commonly `features.txt`), reuse existing tags whenever they fit. Only append
-  a new tag to `features_file` when introducing a genuinely new product feature
-  or test suite, and mention the new tag to the user.
+- **Check allowed tags first:** If `.featuretag.yml` has a `features:` list,
+  reuse its tags whenever they fit. Only add a tag to the list when introducing a
+  genuinely new product feature.
 - **Jira tickets (`\b[A-Z][A-Z0-9_]+-[0-9]+\b`):** Put real Jira keys after a
   second `//` (`//featuretag:billing // BILL-201`). Extract tickets from the
   user's prompt, current Git branch (`git rev-parse --abbrev-ref HEAD`), or
@@ -150,7 +150,7 @@ Always finish your turn with `featuretag lint` exiting `0`.
 
 - If `.featuretag.yml` does not exist yet, run `featuretag annotate --format json`
   to inspect candidate `entry_pkgs`, grouped services, and feature signals, then
-  configure `.featuretag.yml` + `features.txt` and verify with `featuretag lint`.
+  configure `.featuretag.yml` (with its `features:` list) and verify with `featuretag lint`.
 - If the repository does not yet mention `featuretag` in `AGENTS.md`, **ask the
   user for permission** before editing `AGENTS.md` (then run
   `featuretag skill install --agents-md` to add the idempotent `featuretag`

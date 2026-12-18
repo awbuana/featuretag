@@ -17,7 +17,6 @@ type initJSONOutput struct {
 	Applied      bool                          `json:"applied"`
 	ConfigFile   string                        `json:"config_file"`
 	EntryPkgs    []string                      `json:"entry_pkgs"`
-	FeaturesFile string                        `json:"features_file,omitempty"`
 	Features     []string                      `json:"features"`
 	SkillFiles   []string                      `json:"skill_files,omitempty"`
 	Proposals    []agent.MethodProposal        `json:"proposals"`
@@ -31,7 +30,7 @@ func runInit(args []string) error {
 	agentPref := fs.String("agent", "auto", "AI CLI backend: auto, agy, claude, or none")
 	modelFlag := fs.String("model", "", "optional model override for agy or claude")
 	oneShot := fs.Bool("one-shot", false, "run single-pass headless discovery & classification")
-	apply := fs.Bool("apply", false, "write .featuretag.yml, features.txt, //featuretag: comments, and skills")
+	apply := fs.Bool("apply", false, "write .featuretag.yml, //featuretag: comments, and skills")
 	withSkill := fs.Bool("with-skill", true, "install .agents/skills/featuretag/SKILL.md and .claude/skills/featuretag/SKILL.md when applying")
 	withRule := fs.Bool("with-rule", false, "also install workspace rule (.agents/rules/featuretag.md / CLAUDE.md)")
 	agentsMD := fs.Bool("agents-md", false, "allow adding/updating idempotent featuretag guidelines in root AGENTS.md")
@@ -47,7 +46,7 @@ func runInit(args []string) error {
 	}
 
 	if *openTUI || (!*apply && *format == "text" && !*oneShot && isInteractiveTTY()) {
-		return launchInitTUI(o, *agentPref, *modelFlag, *oneShot)
+		return launchInitTUI(o, f.config, *agentPref, *modelFlag)
 	}
 
 	disc, err := featuretag.Discover(o)
@@ -58,11 +57,6 @@ func runInit(args []string) error {
 	if len(entryPkgs) == 0 {
 		entryPkgs = disc.SuggestedPkgs
 	}
-	featuresFile := o.FeaturesFile
-	if featuresFile == "" {
-		featuresFile = "features.txt"
-	}
-
 	methods := filterDiscoveredMethods(disc, nil, nil, false)
 	dossiers, err := featuretag.BuildDossiers(o, methods)
 	if err != nil {
@@ -70,7 +64,7 @@ func runInit(args []string) error {
 	}
 	populateMinedTickets(o.Dir, "origin/main", *ticketFlag, dossiers)
 
-	runner, err := agent.NewRunner(o.Dir, *agentPref)
+	runner, err := agent.NewRunner(o.Dir, agentChoice(*agentPref, o.Agent))
 	if err != nil {
 		return err
 	}
@@ -114,17 +108,20 @@ func runInit(args []string) error {
 	var lintProblems []featuretag.Problem
 
 	if *apply {
+		configured := o.Agent
+		if runner.Kind != agent.KindNone {
+			configured = string(runner.Kind)
+		}
 		if err := featuretag.WriteConfigFile(o.Dir, cfgName, featuretag.ConfigInit{
 			EntryPkgs:     entryPkgs,
 			RequireTicket: o.RequireTicket,
 			AllOn:         o.AllOn,
-			FeaturesFile:  featuresFile,
+			Features:      mergeUniqueStrings(o.Features, featureUnion),
+			Agent:         configured,
+			Patterns:      o.Patterns,
 			Ignore:        o.Ignore,
 			Algo:          o.Algo,
 		}); err != nil {
-			return err
-		}
-		if _, err := featuretag.UpdateFeaturesFile(o.Dir, featuresFile, featureUnion); err != nil {
 			return err
 		}
 		previews, err = featuretag.ApplyPatches(o.Dir, patches)
@@ -170,7 +167,6 @@ func runInit(args []string) error {
 			Applied:      *apply,
 			ConfigFile:   cfgName,
 			EntryPkgs:    nonNil(entryPkgs),
-			FeaturesFile: featuresFile,
 			Features:     nonNil(featureUnion),
 			SkillFiles:   skillWritten,
 			Proposals:    proposals,
@@ -184,8 +180,8 @@ func runInit(args []string) error {
 			}
 		}
 		if *apply {
-			fmt.Fprintf(os.Stderr, "featuretag: initialized %s (%v), %s (%d tags), and annotated %d method(s)\n",
-				cfgName, entryPkgs, featuresFile, len(featureUnion), len(patches))
+			fmt.Fprintf(os.Stderr, "featuretag: initialized %s (%v, %d features) and annotated %d method(s)\n",
+				cfgName, entryPkgs, len(featureUnion), len(patches))
 			for _, sf := range skillWritten {
 				fmt.Fprintf(os.Stderr, "featuretag: installed %s\n", sf)
 			}

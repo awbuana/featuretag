@@ -656,7 +656,7 @@ func baselineCatalog(disc *featuretag.Discovery) []ProposedFeature {
 		}
 		seen[sig.Tag] = true
 		src := "signal"
-		if sig.Source == "features_file" || sig.Source == "annotation" {
+		if sig.Source == "config" || sig.Source == "annotation" {
 			src = "existing"
 		}
 		out = append(out, ProposedFeature{
@@ -675,7 +675,7 @@ func buildCatalogPrompt(disc *featuretag.Discovery, dossiers []featuretag.Method
 	b.WriteString("Rules for tags:\n")
 	b.WriteString("- Lowercase ASCII matching ^[a-z0-9][a-z0-9_-]*$ (e.g. `user`, `billing`, `payment`, `notification`).\n")
 	b.WriteString("- Coarse product domains (typically 3 to 15 tags total), NEVER one tag per endpoint and NEVER include `all`.\n")
-	b.WriteString("- Preserve any existing tags from features_file or test suites when they represent real domains.\n\n")
+	b.WriteString("- Preserve any existing tags from the configured features or test suites when they represent real domains.\n\n")
 
 	if disc != nil && len(disc.FeatureSignals) > 0 {
 		b.WriteString("Existing repository signals:\n")

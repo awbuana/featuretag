@@ -109,8 +109,7 @@ func newOptionFlags(fs *flag.FlagSet) *optionFlags {
 	fs.StringVar(&f.o.Dir, "dir", f.o.Dir, "Go module to analyze")
 	fs.StringVar(&f.config, "config", "", "config file, relative to --dir (default "+featuretag.ConfigFile+" if present)")
 	fs.Var((*listFlag)(&f.o.Patterns), "pkgs", "comma-separated package patterns to load")
-	fs.StringVar(&f.o.FeaturesFile, "features", f.o.FeaturesFile, "file in --dir listing the allowed feature tags (default: allow any tag)")
-	fs.Var((*listFlag)(&f.o.EntryPkgs), "entry-pkgs", "packages whose exported methods must be annotated: grpc, grpc/..., internal/*/handler")
+	fs.Var((*listFlag)(&f.o.EntryPkgs), "entry-pkgs", "packages whose handlers must be annotated: grpc, grpc/..., internal/*/handler")
 	fs.BoolVar(&f.o.RequireTicket, "require-ticket", f.o.RequireTicket, "lint: entry points in --entry-pkgs must name a Jira ticket")
 	return f
 }
@@ -126,8 +125,6 @@ func (f *optionFlags) options(args []string) (featuretag.Options, error) {
 		switch fl.Name {
 		case "pkgs":
 			o.Patterns = f.o.Patterns
-		case "features":
-			o.FeaturesFile = f.o.FeaturesFile
 		case "entry-pkgs":
 			o.EntryPkgs = f.o.EntryPkgs
 		case "require-ticket":
@@ -278,4 +275,12 @@ func runLint(args []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "featuretag: %d entry points annotated\n", report.EntryPoints)
 	return nil
+}
+
+// agentChoice resolves --agent: the flag if given, else the configured agent.
+func agentChoice(flagValue, configured string) string {
+	if flagValue == "auto" && configured != "" {
+		return configured
+	}
+	return flagValue
 }

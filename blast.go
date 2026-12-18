@@ -189,10 +189,7 @@ func BlastTarget(opts Options, target string) (*BlastReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	known, err := opts.knownFeatures(dir)
-	if err != nil {
-		return nil, err
-	}
+	known := opts.knownFeatures()
 
 	// Resolve target to matching packages and construct a synthetic Diff or symbol/field matcher.
 	seedPkgs, fileDiff, pkgSet, symQuery, err := resolveTargetSeeds(meta, dir, target)
@@ -276,10 +273,7 @@ func analyzeBlastDiff(rep *BlastReport, sel *Selection, opts Options, dir string
 	if err != nil {
 		return err
 	}
-	known, err := opts.knownFeatures(dir)
-	if err != nil {
-		return err
-	}
+	known := opts.knownFeatures()
 	scan, err := meta.scanModule(known, nil, false)
 	if err != nil {
 		return err

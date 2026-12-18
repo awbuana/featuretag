@@ -1,20 +1,20 @@
-// Package tui implements the interactive Charm Bubble Tea interface for
-// onboarding (.featuretag.yml + skills), service/handler AI annotation, and
-// call-graph blast-radius exploration.
+// Package tui implements the onboarding wizard: pick a coding agent, choose
+// the handler folders, install the agent files, then label handlers.
 package tui
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/awbuana/featuretag"
 	"github.com/awbuana/featuretag/internal/agent"
@@ -22,63 +22,50 @@ import (
 	"github.com/awbuana/featuretag/skills"
 )
 
-// Tab selects the active top-level screen in the unified TUI.
-type Tab int
+type step int
 
 const (
-	TabAnnotate Tab = iota
-	TabBlast
-	TabInit
+	stepAgent step = iota
+	stepFolders
+	stepInstall
+	stepServices
+	stepNames
+	stepReview
+	stepDone
 )
 
-type annotateStage int
-
-const (
-	stageSelect annotateStage = iota
-	stageCatalog
-	stageReview
-)
-
-// Config configures the initial state of the TUI.
+// Config configures a wizard run.
 type Config struct {
-	Opts          featuretag.Options
-	InitialTab    Tab
-	AgentPref     string
-	Model         string
+	Opts       featuretag.Options
+	ConfigFile string // relative to Opts.Dir; default .featuretag.yml
+	AgentPref  string // "auto", "agy", "claude" or "none"
+	Model      string
+	// Setup runs the full wizard even if the repository is already configured.
+	Setup         bool
 	FilterSvcs    []string
 	FilterPkgs    []string
 	IncludeTagged bool
-	OneShot       bool
 	TicketHint    string
-	BlastTarget   string
-	BlastBase     string
-	BlastHead     string
-	BlastWorktree bool
 }
 
-// Run starts the full-screen Bubble Tea program.
-func Run(cfg Config) error {
-	m, err := NewModel(cfg)
-	if err != nil {
-		return err
+var agentNames = []string{"claude", "agy"}
+
+var agentTitles = map[string]string{"claude": "Claude Code", "agy": "Antigravity (agy)", "none": "no agent"}
+
+// lookPath is replaced in tests.
+var lookPath = exec.LookPath
+
+func agentFound(name string) bool {
+	if name == "none" {
+		return true
 	}
-	p := tea.NewProgram(m, tea.WithAltScreen())
-	_, err = p.Run()
-	return err
-}
-
-// treeRow represents either a ServiceGroup header or an individual EntryMethod row.
-type treeRow struct {
-	isService bool
-	svcIdx    int
-	methodIdx int
+	_, err := lookPath(name)
+	return err == nil
 }
 
 type catalogItem struct {
-	tag      string
-	desc     string
-	source   string
-	selected bool
+	tag, desc string
+	selected  bool
 }
 
 type reviewItem struct {
@@ -88,431 +75,358 @@ type reviewItem struct {
 	diff     string
 }
 
-type initOptionItem struct {
-	pkg      string
-	reasons  string
+type serviceItem struct {
+	group    featuretag.ServiceGroup
+	methods  []featuretag.EntryMethod // the ones to label
 	selected bool
 }
 
-// Async messages
 type (
 	msgDiscovered struct {
 		disc *featuretag.Discovery
 		err  error
+	}
+	msgSaved struct {
+		written []string
+		err     error
 	}
 	msgCatalogReady struct {
 		dossiers []featuretag.MethodDossier
 		features []agent.ProposedFeature
 		err      error
 	}
-	msgClassifyProgress struct {
-		done      int
-		total     int
-		serviceID string
-		ch        <-chan tea.Msg
+	msgProgress struct {
+		done, total int
+		serviceID   string
+		ch          <-chan tea.Msg
 	}
-	msgClassifyDone struct {
-		dossiers  []featuretag.MethodDossier
+	msgClassified struct {
 		proposals []agent.MethodProposal
 		err       error
 	}
-	msgDeepInspectDone struct {
+	msgDeepInspected struct {
 		idx      int
 		proposal agent.MethodProposal
 		err      error
 	}
 	msgApplied struct {
-		summary string
-		err     error
-	}
-	msgBlastReady struct {
-		report *featuretag.BlastReport
-		err    error
-	}
-	msgInitSaved struct {
-		summary      string
-		jumpAnnotate bool
-		err          error
+		lines []string
+		err   error
 	}
 )
 
-// Model is the Bubble Tea state machine for featuretag.
+// Model is the Bubble Tea state machine of the wizard.
 type Model struct {
-	cfg    Config
-	opts   featuretag.Options
-	tab    Tab
-	width  int
-	height int
+	cfg           Config
+	opts          featuretag.Options
+	setup         bool // first run, or "featuretag init"
+	step          step
+	width, height int
+	cursor        int
 
-	runner       *agent.Runner
-	agentChoices []agent.Kind
+	agentName string // "", "claude", "agy" or "none"
 
 	loading    bool
 	loadingMsg string
 	spin       spinner.Model
-	statusMsg  string
 	errMsg     string
 
-	disc *featuretag.Discovery
+	disc *featuretag.Discovery // every handler in the module
 
-	// --- Tab 1: Annotate state ---
-	stage           annotateStage
-	oneShotMode     bool
-	includeTagged   bool
-	expandedSvc     map[string]bool
-	selectedMethods map[string]bool // FuncName -> selected
-	treeCursor      int
-	filtering       bool
-	filterInput     textinput.Model
+	folders textinput.Model
 
-	// Guided Step 1: Catalog editor
-	catItems     []catalogItem
-	catCursor    int
-	addingCatTag bool
-	catInput     textinput.Model
-	curDossiers  []featuretag.MethodDossier
+	installAgentFiles bool
+	requireTicket     bool
+	agentsMD          bool
+	hooks             bool
+	saved             []string // files written by the install step
 
-	// Review stage
-	reviewItems   []reviewItem
-	reviewCursor  int
-	editingReview bool
-	editField     int // 0 = tags, 1 = tickets
-	editTagInput  textinput.Model
-	editTktInput  textinput.Model
+	services []serviceItem
 
-	// --- Tab 2: Blast state ---
-	blastSymbolMode bool
-	blastWorktree   bool
-	blastBase       string
-	blastHead       string
-	blastTarget     string
-	blastReport     *featuretag.BlastReport
-	blastSearching  bool
-	blastInput      textinput.Model
-	blastSymCursor  int
-	blastItemCursor int
+	names      []catalogItem
+	addingName bool
+	nameInput  textinput.Model
+	dossiers   []featuretag.MethodDossier
 
-	// --- Tab 3: Init state ---
-	initPkgs          []initOptionItem
-	initCursor        int
-	initRequireTicket bool
-	initUseFeatures   bool
-	initInstallSkill  bool
-	initInstallRule   bool
-	initAllowAgentsMD bool
-	initInstallHook   bool
-	addingInitPkg     bool
-	initPkgInput      textinput.Model
+	review    []reviewItem
+	editing   bool
+	editField int // 0 = tags, 1 = tickets
+	tagInput  textinput.Model
+	tktInput  textinput.Model
+
+	done []string // closing summary, also printed after the screen closes
 }
 
-// NewModel builds an initialized TUI Model ready for tea.Program or unit tests.
-func NewModel(cfg Config) (*Model, error) {
-	if cfg.BlastBase == "" {
-		cfg.BlastBase = "origin/main"
-	}
-	if cfg.BlastHead == "" {
-		cfg.BlastHead = "HEAD"
-	}
-	runner, err := agent.NewRunner(cfg.Opts.Dir, cfg.AgentPref)
+// Run starts the wizard and prints its summary once the screen closes.
+func Run(cfg Config) error {
+	m, err := NewModel(cfg)
 	if err != nil {
-		// Fall back gracefully in TUI rather than refusing to open.
-		runner = &agent.Runner{Kind: agent.KindNone, Dir: cfg.Opts.Dir, BatchSize: agent.DefaultBatchSize}
+		return err
 	}
-	runner.Model = cfg.Model
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		return err
+	}
+	for _, line := range m.done {
+		fmt.Println(line)
+	}
+	return nil
+}
 
-	choices := availableAgentChoices(runner.Kind)
+func newInput(placeholder string, limit int) textinput.Model {
+	in := textinput.New()
+	in.Placeholder = placeholder
+	in.CharLimit = limit
+	return in
+}
+
+// NewModel builds a Model ready for tea.Program or unit tests.
+func NewModel(cfg Config) (*Model, error) {
+	if cfg.ConfigFile == "" {
+		cfg.ConfigFile = featuretag.ConfigFile
+	}
+	_, statErr := os.Stat(filepath.Join(cfg.Opts.Dir, cfg.ConfigFile))
+
+	name := strings.ToLower(cfg.AgentPref)
+	if name == "" || name == "auto" {
+		name = cfg.Opts.Agent
+	}
+	if name != "" && name != "none" && !slices.Contains(agentNames, name) {
+		return nil, fmt.Errorf("unknown --agent %q (want auto, agy, claude, or none)", name)
+	}
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
-	sp.Style = lipgloss.NewStyle().Foreground(colorAccent)
-
-	fi := textinput.New()
-	fi.Placeholder = "filter service, package, or method..."
-	fi.CharLimit = 80
-
-	ci := textinput.New()
-	ci.Placeholder = "new lowercase tag (e.g. billing)..."
-	ci.CharLimit = 48
-
-	eti := textinput.New()
-	eti.Placeholder = "comma-separated tags (e.g. billing,payment)"
-	eti.CharLimit = 120
-
-	etki := textinput.New()
-	etki.Placeholder = "Jira keys (e.g. PAY-123 PAY-140)"
-	etki.CharLimit = 120
-
-	bi := textinput.New()
-	bi.Placeholder = "search symbol, package, or file.go:line..."
-	bi.CharLimit = 120
-
-	ipi := textinput.New()
-	ipi.Placeholder = "package pattern (e.g. internal/*/handler or grpc/...)"
-	ipi.CharLimit = 80
-
 	m := &Model{
 		cfg:               cfg,
 		opts:              cfg.Opts,
-		tab:               cfg.InitialTab,
-		width:             110,
-		height:            32,
-		runner:            runner,
-		agentChoices:      choices,
+		setup:             cfg.Setup || statErr != nil,
+		width:             100,
+		height:            30,
+		agentName:         name,
 		spin:              sp,
-		oneShotMode:       cfg.OneShot,
-		includeTagged:     cfg.IncludeTagged,
-		expandedSvc:       map[string]bool{},
-		selectedMethods:   map[string]bool{},
-		filterInput:       fi,
-		catInput:          ci,
-		editTagInput:      eti,
-		editTktInput:      etki,
-		blastSymbolMode:   cfg.BlastTarget != "",
-		blastWorktree:     cfg.BlastWorktree,
-		blastBase:         cfg.BlastBase,
-		blastHead:         cfg.BlastHead,
-		blastTarget:       cfg.BlastTarget,
-		blastInput:        bi,
-		initRequireTicket: cfg.Opts.RequireTicket,
-		initUseFeatures:   true,
-		initInstallSkill:  true,
-		initInstallRule:   true,
-		initAllowAgentsMD: skills.HasAgentsMDRule(cfg.Opts.Dir),
-		initInstallHook:   false,
-		initPkgInput:      ipi,
+		folders:           newInput("handler/*/*", 300),
+		nameInput:         newInput("new name, e.g. billing", 48),
+		tagInput:          newInput("billing,payment", 120),
+		tktInput:          newInput("PAY-123", 120),
+		installAgentFiles: true,
+		requireTicket:     cfg.Opts.RequireTicket,
+		agentsMD:          skills.HasAgentsMDRule(cfg.Opts.Dir),
 		loading:           true,
-		loadingMsg:        "Scanning Go module packages and entry points...",
+		loadingMsg:        "Reading your Go module...",
 	}
-	if cfg.BlastTarget != "" {
-		m.blastInput.SetValue(cfg.BlastTarget)
-	}
+	m.folders.SetValue(strings.Join(cfg.Opts.EntryPkgs, ", "))
 	return m, nil
 }
 
-func availableAgentChoices(initial agent.Kind) []agent.Kind {
-	var out []agent.Kind
-	seen := map[agent.Kind]bool{}
-	add := func(k agent.Kind) {
-		if !seen[k] {
-			seen[k] = true
-			out = append(out, k)
-		}
-	}
-	if _, _, err := agent.Detect("agy"); err == nil {
-		add(agent.KindAgy)
-	}
-	if _, _, err := agent.Detect("claude"); err == nil {
-		add(agent.KindClaude)
-	}
-	if initial != "" {
-		add(initial)
-	}
-	add(agent.KindNone)
-	return out
-}
-
-func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.spin.Tick, m.cmdDiscover()}
-	if m.tab == TabBlast {
-		cmds = append(cmds, m.cmdRunBlast())
-	}
-	return tea.Batch(cmds...)
-}
+func (m *Model) Init() tea.Cmd { return tea.Batch(m.spin.Tick, m.cmdDiscover()) }
 
 func (m *Model) cmdDiscover() tea.Cmd {
+	// Every package counts as an entry package here, so that typed folder
+	// patterns can be previewed without scanning again. A features list is
+	// irrelevant to finding handlers.
 	opts := m.opts
+	opts.EntryPkgs = []string{"..."}
 	return func() tea.Msg {
 		disc, err := featuretag.Discover(opts)
 		return msgDiscovered{disc: disc, err: err}
 	}
 }
 
+func (m *Model) wait(msg string, cmd tea.Cmd) tea.Cmd {
+	m.loading = true
+	m.loadingMsg = msg
+	return tea.Batch(m.spin.Tick, cmd)
+}
+
+func (m *Model) goTo(s step) {
+	m.step = s
+	m.cursor = 0
+	m.errMsg = ""
+	if s == stepFolders {
+		m.folders.Focus()
+	} else {
+		m.folders.Blur()
+	}
+}
+
+func (m *Model) finish(lines ...string) {
+	m.done = lines
+	m.goTo(stepDone)
+}
+
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		if msg.Width > 0 {
-			m.width = msg.Width
+		if msg.Width > 0 && msg.Height > 0 {
+			m.width, m.height = msg.Width, msg.Height
 		}
-		if msg.Height > 0 {
-			m.height = msg.Height
-		}
-		return m, nil
-
 	case spinner.TickMsg:
 		if m.loading {
 			var cmd tea.Cmd
 			m.spin, cmd = m.spin.Update(msg)
 			return m, cmd
 		}
-		return m, nil
-
 	case msgDiscovered:
+		m.loading = false
+		if msg.err != nil {
+			m.finish("featuretag could not read this module: " + msg.err.Error())
+			return m, nil
+		}
+		m.disc = msg.disc
+		m.start()
+	case msgSaved:
 		m.loading = false
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 			return m, nil
 		}
-		m.applyDiscovery(msg.disc)
-		if m.tab == TabBlast && m.blastReport == nil {
-			m.loading = true
-			m.loadingMsg = "Analyzing call-graph blast radius..."
-			return m, tea.Batch(m.spin.Tick, m.cmdRunBlast())
+		m.saved = msg.written
+		if reloaded, err := featuretag.LoadOptions(m.opts.Dir, m.cfg.ConfigFile); err == nil {
+			m.opts = reloaded
 		}
-		return m, nil
-
+		m.enterServices()
 	case msgCatalogReady:
 		m.loading = false
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 			return m, nil
 		}
-		m.curDossiers = msg.dossiers
-		m.catItems = nil
+		m.dossiers = msg.dossiers
+		m.names = nil
 		for _, f := range msg.features {
-			m.catItems = append(m.catItems, catalogItem{
-				tag:      f.Tag,
-				desc:     f.Description,
-				source:   f.Source,
-				selected: true,
-			})
+			m.names = append(m.names, catalogItem{tag: f.Tag, desc: f.Description, selected: true})
 		}
-		m.catCursor = 0
-		m.stage = stageCatalog
-		m.statusMsg = fmt.Sprintf("Review feature catalog (%d tags), then press Enter to classify %d method(s).", len(m.catItems), len(m.curDossiers))
-		return m, nil
-
-	case msgClassifyProgress:
-		m.loading = true
-		m.loadingMsg = fmt.Sprintf("Classifying %s (%d/%d) with %s...", msg.serviceID, msg.done, msg.total, m.runnerLabel())
-		return m, waitNextMsg(msg.ch)
-
-	case msgClassifyDone:
+		m.goTo(stepNames)
+	case msgProgress:
+		m.loadingMsg = fmt.Sprintf("%s is labeling %s (%d/%d)...", agentTitles[m.agentName], msg.serviceID, msg.done, msg.total)
+		return m, waitNext(msg.ch)
+	case msgClassified:
 		m.loading = false
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 			return m, nil
 		}
-		m.populateReviewItems(msg.dossiers, msg.proposals)
-		m.stage = stageReview
-		m.reviewCursor = 0
-		m.statusMsg = fmt.Sprintf("Prepared %d annotation proposal(s). Review diffs and press Enter to apply.", len(m.reviewItems))
-		return m, nil
-
-	case msgDeepInspectDone:
+		m.setReview(msg.proposals)
+		m.goTo(stepReview)
+	case msgDeepInspected:
 		m.loading = false
 		if msg.err != nil {
-			m.errMsg = "Deep inspect failed: " + msg.err.Error()
+			m.errMsg = "Deeper look failed: " + msg.err.Error()
 			return m, nil
 		}
-		if msg.idx >= 0 && msg.idx < len(m.reviewItems) {
-			m.reviewItems[msg.idx].proposal = msg.proposal
-			m.refreshSingleReviewDiff(msg.idx)
-			m.statusMsg = fmt.Sprintf("Deep inspect updated %s", msg.proposal.FuncName)
+		if msg.idx < len(m.review) {
+			m.review[msg.idx].proposal = msg.proposal
+			m.refreshDiff(msg.idx)
 		}
-		return m, nil
-
 	case msgApplied:
 		m.loading = false
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 			return m, nil
 		}
-		m.statusMsg = msg.summary
-		m.stage = stageSelect
-		m.loading = true
-		m.loadingMsg = "Refreshing workspace annotations..."
-		return m, tea.Batch(m.spin.Tick, m.cmdDiscover())
-
-	case msgBlastReady:
-		m.loading = false
-		if msg.err != nil {
-			m.errMsg = msg.err.Error()
-			return m, nil
-		}
-		m.blastReport = msg.report
-		m.blastItemCursor = 0
-		m.statusMsg = fmt.Sprintf("Blast radius ready for %s", msg.report.Target)
-		return m, nil
-
-	case msgInitSaved:
-		m.loading = false
-		if msg.err != nil {
-			m.errMsg = msg.err.Error()
-			return m, nil
-		}
-		if reloaded, err := featuretag.LoadOptions(m.opts.Dir, ""); err == nil {
-			m.opts = reloaded
-		}
-		m.statusMsg = msg.summary
-		if msg.jumpAnnotate {
-			m.tab = TabAnnotate
-			m.stage = stageSelect
-		}
-		m.loading = true
-		m.loadingMsg = "Reloading configured entry packages..."
-		return m, tea.Batch(m.spin.Tick, m.cmdDiscover())
-
+		m.finish(msg.lines...)
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
-
 	return m, nil
 }
 
-func waitNextMsg(ch <-chan tea.Msg) tea.Cmd {
-	return func() tea.Msg {
-		msg, ok := <-ch
-		if !ok {
-			return nil
+// start picks the first screen once the module has been read.
+func (m *Model) start() {
+	if m.agentName == "none" || (!m.setup && m.agentName != "") {
+		if m.setup {
+			m.goTo(stepFolders)
+		} else {
+			m.enterServices()
 		}
-		return msg
+		return
+	}
+	m.goTo(stepAgent)
+	if i := slices.Index(agentNames, m.agentName); i >= 0 {
+		m.cursor = i
+		return
+	}
+	for i, name := range agentNames {
+		if agentFound(name) {
+			m.cursor = i
+			return
+		}
 	}
 }
 
-func (m *Model) applyDiscovery(disc *featuretag.Discovery) {
-	m.disc = disc
-	m.selectedMethods = map[string]bool{}
+// matched returns the services in the folders matching patterns.
+func (m *Model) matched(patterns []string) []featuretag.ServiceGroup {
+	var out []featuretag.ServiceGroup
+	if m.disc == nil {
+		return out
+	}
+	for _, sg := range m.disc.Services {
+		if matchAny(patterns, sg.RelPkg) {
+			out = append(out, sg)
+		}
+	}
+	return out
+}
 
-	for _, sg := range disc.Services {
-		if len(m.cfg.FilterPkgs) > 0 && !pkgListMatches(m.cfg.FilterPkgs, sg.RelPkg) {
+func matchAny(patterns []string, rel string) bool {
+	return slices.ContainsFunc(patterns, func(p string) bool { return featuretag.MatchPkg(p, rel) })
+}
+
+func splitPatterns(s string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
+		if p = strings.Trim(strings.TrimPrefix(p, "./"), "/"); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// enterServices lists the services that still have handlers to label.
+func (m *Model) enterServices() {
+	if len(m.opts.EntryPkgs) == 0 {
+		m.setup = true
+		m.goTo(stepFolders)
+		return
+	}
+	m.services = nil
+	for _, sg := range m.matched(m.opts.EntryPkgs) {
+		if len(m.cfg.FilterPkgs) > 0 && !matchAny(m.cfg.FilterPkgs, sg.RelPkg) {
 			continue
 		}
-		if len(m.cfg.FilterSvcs) > 0 && !svcListMatches(m.cfg.FilterSvcs, sg) {
+		if len(m.cfg.FilterSvcs) > 0 && !slices.ContainsFunc(m.cfg.FilterSvcs, func(f string) bool {
+			return strings.EqualFold(f, sg.ID) || strings.EqualFold(f, sg.Receiver)
+		}) {
 			continue
 		}
-		// Pre-select unannotated methods by default (or all if includeTagged).
+		item := serviceItem{group: sg, selected: true}
 		for _, fn := range sg.Methods {
-			if len(fn.Tags) == 0 || m.includeTagged {
-				m.selectedMethods[fn.FuncName] = true
+			if len(fn.Tags) == 0 || m.cfg.IncludeTagged {
+				item.methods = append(item.methods, fn)
 			}
 		}
-	}
-
-	// Populate Init tab package checklist.
-	cfgExists := false
-	if _, err := os.Stat(filepath.Join(disc.Dir, featuretag.ConfigFile)); err == nil {
-		cfgExists = true
-	}
-	m.initPkgs = nil
-	seenPkg := map[string]bool{}
-	for _, cp := range disc.CandidatePkgs {
-		seenPkg[cp.RelPkg] = true
-		sel := cp.InEntryPkgs || (!cfgExists && cp.IsCandidate)
-		m.initPkgs = append(m.initPkgs, initOptionItem{
-			pkg:      cp.RelPkg,
-			reasons:  strings.Join(cp.Reasons, ", "),
-			selected: sel,
-		})
-	}
-	for _, ep := range m.opts.EntryPkgs {
-		if !seenPkg[ep] {
-			m.initPkgs = append(m.initPkgs, initOptionItem{
-				pkg:      ep,
-				reasons:  "configured in entry_pkgs",
-				selected: true,
-			})
+		if len(item.methods) > 0 {
+			m.services = append(m.services, item)
 		}
 	}
+	switch {
+	case len(m.services) == 0:
+		m.finish(append(m.savedLines(), "No new handlers to label.")...)
+	case !agentFound(m.agentName):
+		m.finish(append(m.savedLines(),
+			fmt.Sprintf("%s was not found on PATH, so no handlers were labeled.", m.agentName),
+			"Install it, then run `featuretag` again to label them.")...)
+	default:
+		m.goTo(stepServices)
+	}
+}
+
+func (m *Model) savedLines() []string {
+	var out []string
+	for _, f := range m.saved {
+		out = append(out, "Wrote "+f)
+	}
+	return out
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -526,526 +440,507 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-
-	// Clear transient error banner on next keypress unless editing text.
-	if !m.isTextInputActive() {
+	typing := m.step == stepFolders || m.addingName || m.editing
+	if !typing {
 		m.errMsg = ""
-		switch key {
-		case "q":
+		if key == "q" {
 			return m, tea.Quit
-		case "1":
-			m.tab = TabAnnotate
-			return m, nil
-		case "2":
-			m.tab = TabBlast
-			if m.blastReport == nil {
-				m.loading = true
-				m.loadingMsg = "Analyzing call-graph blast radius..."
-				return m, tea.Batch(m.spin.Tick, m.cmdRunBlast())
-			}
-			return m, nil
-		case "3":
-			m.tab = TabInit
-			return m, nil
-		case "g":
-			m.cycleAgent()
-			return m, nil
 		}
 	}
-
-	switch m.tab {
-	case TabAnnotate:
-		return m.updateAnnotate(msg)
-	case TabBlast:
-		return m.updateBlast(msg)
-	case TabInit:
-		return m.updateInit(msg)
+	switch m.step {
+	case stepAgent:
+		return m.updateAgent(key)
+	case stepFolders:
+		return m.updateFolders(msg)
+	case stepInstall:
+		return m.updateInstall(key)
+	case stepServices:
+		return m.updateServices(key)
+	case stepNames:
+		return m.updateNames(msg)
+	case stepReview:
+		return m.updateReview(msg)
+	case stepDone:
+		if key == "enter" || key == "esc" {
+			return m, tea.Quit
+		}
 	}
 	return m, nil
 }
 
-func (m *Model) isTextInputActive() bool {
-	return m.filtering || m.addingCatTag || m.editingReview || m.blastSearching || m.addingInitPkg
+// move handles the cursor keys of a list with n rows.
+func (m *Model) move(key string, n int) {
+	switch key {
+	case "up", "k":
+		m.cursor = max(0, m.cursor-1)
+	case "down", "j":
+		m.cursor = max(0, min(n-1, m.cursor+1))
+	}
 }
 
-func (m *Model) cycleAgent() {
-	if len(m.agentChoices) == 0 {
-		return
+func (m *Model) updateAgent(key string) (tea.Model, tea.Cmd) {
+	m.move(key, len(agentNames))
+	if key != "enter" {
+		return m, nil
 	}
-	idx := 0
-	for i, k := range m.agentChoices {
-		if k == m.runner.Kind {
-			idx = (i + 1) % len(m.agentChoices)
-			break
+	m.agentName = agentNames[m.cursor]
+	if m.setup {
+		m.goTo(stepFolders)
+		return m, nil
+	}
+	if err := featuretag.SetConfig(m.opts.Dir, m.cfg.ConfigFile, "agent", m.agentName); err != nil {
+		m.errMsg = err.Error()
+		return m, nil
+	}
+	m.opts.Agent = m.agentName
+	m.enterServices()
+	return m, nil
+}
+
+func (m *Model) updateFolders(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		if m.cfg.AgentPref != "none" {
+			m.goTo(stepAgent)
 		}
-	}
-	next := m.agentChoices[idx]
-	if r, err := agent.NewRunner(m.opts.Dir, string(next)); err == nil {
-		r.Model = m.cfg.Model
-		m.runner = r
-	} else {
-		m.runner = &agent.Runner{Kind: agent.KindNone, Dir: m.opts.Dir}
-	}
-	m.statusMsg = "Switched agent backend to " + m.runnerLabel()
-}
-
-func (m *Model) runnerLabel() string {
-	if m.runner == nil || m.runner.Kind == agent.KindNone {
-		return "static-only"
-	}
-	return string(m.runner.Kind)
-}
-
-func (m *Model) View() string {
-	var b strings.Builder
-
-	// Header + Tabs
-	modName := ""
-	if m.disc != nil && m.disc.ModulePath != "" {
-		modName = " · " + m.disc.ModulePath
-	}
-	headerLeft := styleAppHeader.Render("featuretag" + modName)
-	tabs := lipgloss.JoinHorizontal(lipgloss.Top,
-		renderTab("1 Annotate", m.tab == TabAnnotate),
-		" ",
-		renderTab("2 Blast Radius", m.tab == TabBlast),
-		" ",
-		renderTab("3 Setup / Init", m.tab == TabInit),
-	)
-	agentBadge := styleAgentPill.Render("AI: " + m.runnerLabel())
-	topLine := lipgloss.JoinHorizontal(lipgloss.Center, headerLeft, "   ", tabs, "   ", agentBadge)
-	b.WriteString(topLine)
-	b.WriteString("\n")
-
-	bodyHeight := m.height - 5
-	if bodyHeight < 12 {
-		bodyHeight = 12
-	}
-
-	if m.loading {
-		box := stylePane.Width(max(40, m.width-4)).Height(bodyHeight).Render(
-			"\n  " + m.spin.View() + " " + m.loadingMsg + "\n",
-		)
-		b.WriteString(box)
-	} else {
-		switch m.tab {
-		case TabAnnotate:
-			b.WriteString(m.viewAnnotate(bodyHeight))
-		case TabBlast:
-			b.WriteString(m.viewBlast(bodyHeight))
-		case TabInit:
-			b.WriteString(m.viewInit(bodyHeight))
+		return m, nil
+	case "enter":
+		patterns := splitPatterns(m.folders.Value())
+		if len(m.matched(patterns)) == 0 {
+			m.errMsg = "No handlers there. A handler is an exported method whose first argument is context.Context."
+			return m, nil
 		}
+		m.goTo(stepInstall)
+		return m, nil
 	}
-	b.WriteString("\n")
-
-	if m.errMsg != "" {
-		b.WriteString(styleError.Render("Error: "+m.errMsg) + "\n")
-	} else if m.statusMsg != "" {
-		b.WriteString(styleTitle.Render(m.statusMsg) + "\n")
-	} else {
-		b.WriteString("\n")
-	}
-
-	b.WriteString(styleHelpBar.Render(m.helpText()))
-	return b.String()
+	m.errMsg = ""
+	var cmd tea.Cmd
+	m.folders, cmd = m.folders.Update(msg)
+	return m, cmd
 }
 
-func renderTab(label string, active bool) string {
-	if active {
-		return styleTabActive.Render(label)
-	}
-	return styleTabInactive.Render(label)
+type installRow struct {
+	on          *bool
+	label, help string
 }
 
-func (m *Model) helpText() string {
-	switch m.tab {
-	case TabAnnotate:
-		switch m.stage {
-		case stageSelect:
-			return "Space: toggle  a: select all  u: unselect all  →/←: expand/collapse  /: filter  m: guided/one-shot  t: retag  g: agent  Enter: classify  1/2/3: tabs  q: quit"
-		case stageCatalog:
-			return "Space: toggle tag  +: add tag  a/u: select/unselect all  Enter: classify handlers  Esc: back  q: quit"
-		case stageReview:
-			return "Space: accept/skip  a/u: all/none  e: edit tags & ticket  d: deep inspect with tools  Enter: apply & lint  Esc: back  q: quit"
+func (m *Model) installRows() []installRow {
+	files := map[string]string{
+		"claude": ".claude/skills and CLAUDE.md",
+		"agy":    ".agents/skills and .agents/rules",
+		"none":   "files for both Claude Code and Antigravity",
+	}[m.agentName]
+	return []installRow{
+		{&m.installAgentFiles, "Skill and rule for " + agentTitles[m.agentName], "Teaches the agent to keep labels up to date: " + files + "."},
+		{&m.requireTicket, "Require a Jira ticket on every label", "`featuretag lint` fails on a label without a ticket such as PAY-123."},
+		{&m.agentsMD, "Add the reminder to AGENTS.md", "Edits your AGENTS.md."},
+		{&m.hooks, "Run lint before agent stop and git commit", "Adds a stop hook for the agent and a git pre-commit hook."},
+	}
+}
+
+func (m *Model) updateInstall(key string) (tea.Model, tea.Cmd) {
+	rows := m.installRows()
+	m.move(key, len(rows))
+	switch key {
+	case " ":
+		*rows[m.cursor].on = !*rows[m.cursor].on
+	case "esc":
+		m.goTo(stepFolders)
+	case "enter":
+		return m, m.wait("Writing files...", m.cmdSave())
+	}
+	return m, nil
+}
+
+func (m *Model) cmdSave() tea.Cmd {
+	opts, cfgFile := m.opts, m.cfg.ConfigFile
+	patterns := splitPatterns(m.folders.Value())
+	name := m.agentName
+	if name == "none" {
+		name = opts.Agent
+	}
+	install := skills.InstallOptions{
+		Dir:       opts.Dir,
+		Target:    skills.Target(m.agentName),
+		SkipSkill: !m.installAgentFiles,
+		WithRule:  m.installAgentFiles,
+		AgentsMD:  m.agentsMD,
+		WithHook:  m.hooks,
+	}
+	if m.agentName == "none" {
+		install.Target = skills.TargetAll
+	}
+	requireTicket := m.requireTicket
+	return func() tea.Msg {
+		err := featuretag.WriteConfigFile(opts.Dir, cfgFile, featuretag.ConfigInit{
+			EntryPkgs:     patterns,
+			RequireTicket: requireTicket,
+			AllOn:         opts.AllOn,
+			Features:      opts.Features,
+			Agent:         name,
+			Patterns:      opts.Patterns,
+			Ignore:        opts.Ignore,
+			Algo:          opts.Algo,
+			FailOpen:      &opts.FailOpen,
+		})
+		if err != nil {
+			return msgSaved{err: err}
 		}
-	case TabBlast:
-		return "m: diff/symbol mode  /: search symbol/pkg  w: toggle worktree  r: refresh  a: annotate missing callers  A: tag helper 'all'  1/2/3: tabs  q: quit"
-	case TabInit:
-		return "Space: toggle item  a/u: all/none  +: add pkg pattern  r: toggle require_ticket  s: save config & skills  Enter: save & go annotate  1/2/3: tabs  q: quit"
+		written := []string{cfgFile}
+		if !install.SkipSkill || install.AgentsMD || install.WithHook {
+			res, err := skills.Install(install)
+			if err != nil {
+				return msgSaved{err: err}
+			}
+			written = append(written, res.Written...)
+		}
+		return msgSaved{written: written}
 	}
-	return "1/2/3: switch tabs  q: quit"
 }
 
-// Shared helpers for async classification, applying patches, and blast queries.
-
-func (m *Model) collectSelectedMethods() []featuretag.EntryMethod {
-	if m.disc == nil {
-		return nil
-	}
+func (m *Model) selectedMethods() []featuretag.EntryMethod {
 	var out []featuretag.EntryMethod
-	for _, sg := range m.disc.Services {
-		for _, fn := range sg.Methods {
-			if !m.includeTagged && len(fn.Tags) > 0 {
-				continue
-			}
-			if m.selectedMethods[fn.FuncName] {
-				out = append(out, fn)
-			}
+	for _, s := range m.services {
+		if s.selected {
+			out = append(out, s.methods...)
 		}
 	}
 	return out
 }
 
-func (m *Model) cmdStartClassification() tea.Cmd {
-	selected := m.collectSelectedMethods()
-	if len(selected) == 0 {
-		m.errMsg = "No methods selected. Press Space or 'a' (Select All) first."
-		return nil
-	}
-	opts := m.opts
-	disc := m.disc
-	runner := m.runner
-	ticketHint := m.cfg.TicketHint
-	base := m.blastBase
-
-	if !m.oneShotMode && runner != nil && runner.Kind != agent.KindNone {
-		m.loading = true
-		m.loadingMsg = fmt.Sprintf("Step 1/2: Inferring feature tag catalog with %s...", m.runnerLabel())
-		return tea.Batch(m.spin.Tick, func() tea.Msg {
-			dossiers, err := featuretag.BuildDossiers(opts, selected)
+func (m *Model) updateServices(key string) (tea.Model, tea.Cmd) {
+	m.move(key, len(m.services))
+	switch key {
+	case " ":
+		m.services[m.cursor].selected = !m.services[m.cursor].selected
+	case "a", "u":
+		for i := range m.services {
+			m.services[i].selected = key == "a"
+		}
+	case "enter":
+		methods := m.selectedMethods()
+		if len(methods) == 0 {
+			m.errMsg = "Pick at least one service (Space, or a for all)."
+			return m, nil
+		}
+		runner, err := m.runner()
+		if err != nil {
+			m.errMsg = err.Error()
+			return m, nil
+		}
+		opts, disc, hint := m.opts, m.disc, m.cfg.TicketHint
+		return m, m.wait(fmt.Sprintf("%s is proposing feature names...", agentTitles[m.agentName]), func() tea.Msg {
+			dossiers, err := featuretag.BuildDossiers(opts, methods)
 			if err != nil {
 				return msgCatalogReady{err: err}
 			}
-			mineDossierTickets(opts.Dir, base, ticketHint, dossiers)
+			mineTickets(opts.Dir, hint, dossiers)
 			feats, err := runner.ProposeCatalog(context.Background(), disc, dossiers)
 			return msgCatalogReady{dossiers: dossiers, features: feats, err: err}
 		})
 	}
-
-	var catalog []string
-	if disc != nil {
-		catalog = append(catalog, disc.KnownFeatures...)
-	}
-	return m.cmdClassifyWithCatalog(selected, nil, catalog, true)
+	return m, nil
 }
 
-func (m *Model) cmdClassifyWithCatalog(
-	methods []featuretag.EntryMethod,
-	precomputed []featuretag.MethodDossier,
-	catalog []string,
-	allowNew bool,
-) tea.Cmd {
-	opts := m.opts
-	runner := m.runner
-	ticketHint := m.cfg.TicketHint
-	base := m.blastBase
+func (m *Model) runner() (*agent.Runner, error) {
+	r, err := agent.NewRunner(m.opts.Dir, m.agentName)
+	if err != nil {
+		return nil, err
+	}
+	r.Model = m.cfg.Model
+	return r, nil
+}
 
-	m.loading = true
-	m.loadingMsg = fmt.Sprintf("Classifying %d method(s) with %s...", len(methods)+len(precomputed), m.runnerLabel())
+func mineTickets(dir, explicit string, dossiers []featuretag.MethodDossier) {
+	given := gitmine.ExtractKeys(strings.ToUpper(explicit))
+	branch := gitmine.BranchTickets(dir)
+	ranged := gitmine.RangeTickets(dir, "origin/main", "HEAD")
+	for i := range dossiers {
+		d := &dossiers[i]
+		lines := gitmine.LineTickets(dir, d.File, d.StartLine, d.EndLine)
+		d.MinedTickets = gitmine.MergeKeys(d.Tickets, d.DocTickets, given, lines, branch, ranged)
+	}
+}
 
+func (m *Model) checkedNames() []string {
+	var out []string
+	for _, n := range m.names {
+		if n.selected {
+			out = append(out, n.tag)
+		}
+	}
+	return out
+}
+
+func (m *Model) updateNames(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	if m.addingName {
+		switch key {
+		case "esc":
+			m.addingName = false
+		case "enter":
+			tag := agent.NormalizeTag(m.nameInput.Value())
+			if tag == "" || tag == featuretag.AllFeatures {
+				m.errMsg = "Use lowercase letters, digits, - and _ (\"all\" is built in)."
+				return m, nil
+			}
+			i := slices.IndexFunc(m.names, func(c catalogItem) bool { return c.tag == tag })
+			if i < 0 {
+				m.names = append(m.names, catalogItem{tag: tag, desc: "added by you"})
+				i = len(m.names) - 1
+			}
+			m.names[i].selected = true
+			m.cursor = i
+			m.addingName = false
+			m.errMsg = ""
+		default:
+			var cmd tea.Cmd
+			m.nameInput, cmd = m.nameInput.Update(msg)
+			return m, cmd
+		}
+		return m, nil
+	}
+	m.move(key, len(m.names))
+	switch key {
+	case " ":
+		if m.cursor < len(m.names) {
+			m.names[m.cursor].selected = !m.names[m.cursor].selected
+		}
+	case "a", "u":
+		for i := range m.names {
+			m.names[i].selected = key == "a"
+		}
+	case "+":
+		m.addingName = true
+		m.nameInput.SetValue("")
+		m.nameInput.Focus()
+	case "esc":
+		m.goTo(stepServices)
+	case "enter":
+		catalog := m.checkedNames()
+		if len(catalog) == 0 {
+			m.errMsg = "Tick at least one name, or press + to add one."
+			return m, nil
+		}
+		runner, err := m.runner()
+		if err != nil {
+			m.errMsg = err.Error()
+			return m, nil
+		}
+		return m, m.wait(fmt.Sprintf("%s is labeling %d handlers...", agentTitles[m.agentName], len(m.dossiers)), classify(runner, catalog, m.dossiers))
+	}
+	return m, nil
+}
+
+func classify(runner *agent.Runner, catalog []string, dossiers []featuretag.MethodDossier) tea.Cmd {
 	ch := make(chan tea.Msg, 16)
 	go func() {
 		defer close(ch)
-		dossiers := precomputed
-		if len(dossiers) == 0 {
-			var err error
-			dossiers, err = featuretag.BuildDossiers(opts, methods)
-			if err != nil {
-				ch <- msgClassifyDone{err: err}
-				return
-			}
-			mineDossierTickets(opts.Dir, base, ticketHint, dossiers)
-		}
-		props, err := runner.ClassifyDossiers(context.Background(), catalog, allowNew, dossiers, func(done, total int, svc string) {
-			ch <- msgClassifyProgress{done: done, total: total, serviceID: svc, ch: ch}
+		props, err := runner.ClassifyDossiers(context.Background(), catalog, false, dossiers, func(done, total int, svc string) {
+			ch <- msgProgress{done: done, total: total, serviceID: svc, ch: ch}
 		})
-		ch <- msgClassifyDone{dossiers: dossiers, proposals: props, err: err}
+		ch <- msgClassified{proposals: props, err: err}
 	}()
-	return tea.Batch(m.spin.Tick, waitNextMsg(ch))
+	return waitNext(ch)
 }
 
-func mineDossierTickets(dir, base, explicit string, dossiers []featuretag.MethodDossier) {
-	expKeys := gitmine.ExtractKeys(strings.ToUpper(explicit))
-	branchKeys := gitmine.BranchTickets(dir)
-	rangeKeys := gitmine.RangeTickets(dir, base, "HEAD")
-	for i := range dossiers {
-		lineKeys := gitmine.LineTickets(dir, dossiers[i].File, dossiers[i].StartLine, dossiers[i].EndLine)
-		dossiers[i].MinedTickets = gitmine.MergeKeys(
-			dossiers[i].Tickets,
-			dossiers[i].DocTickets,
-			expKeys,
-			lineKeys,
-			branchKeys,
-			rangeKeys,
-		)
-	}
+func waitNext(ch <-chan tea.Msg) tea.Cmd {
+	return func() tea.Msg { return <-ch }
 }
 
-func (m *Model) populateReviewItems(dossiers []featuretag.MethodDossier, proposals []agent.MethodProposal) {
+// setReview pairs proposals with their handlers, keeping each service together.
+func (m *Model) setReview(proposals []agent.MethodProposal) {
 	byFunc := map[string]agent.MethodProposal{}
 	for _, p := range proposals {
 		byFunc[p.FuncName] = p
 	}
-	m.reviewItems = make([]reviewItem, 0, len(dossiers))
-	for _, d := range dossiers {
-		p := byFunc[d.FuncName]
-		if p.FuncName == "" {
-			p = agent.MethodProposal{
-				FuncName:   d.FuncName,
-				ServiceID:  d.ServiceID,
-				File:       d.File,
-				FuncLine:   d.FuncLine,
-				Tags:       d.Tags,
-				Tickets:    d.MinedTickets,
-				Confidence: "low",
+	m.review = nil
+	for _, d := range m.dossiers {
+		p, ok := byFunc[d.FuncName]
+		if !ok {
+			p = agent.MethodProposal{FuncName: d.FuncName, ServiceID: d.ServiceID, File: d.File, FuncLine: d.FuncLine, Tags: d.Tags, Tickets: d.MinedTickets}
+		}
+		m.review = append(m.review, reviewItem{dossier: d, proposal: p, accepted: len(p.Tags) > 0})
+	}
+	sort.SliceStable(m.review, func(i, j int) bool { return m.review[i].dossier.ServiceID < m.review[j].dossier.ServiceID })
+	for i := range m.review {
+		m.refreshDiff(i)
+	}
+}
+
+func (m *Model) patch(it reviewItem) featuretag.AnnotationPatch {
+	return featuretag.AnnotationPatch{
+		File:                it.dossier.File,
+		FuncName:            it.dossier.FuncName,
+		FuncLine:            it.dossier.FuncLine,
+		Tags:                it.proposal.Tags,
+		Tickets:             it.proposal.Tickets,
+		KeepExistingTickets: m.cfg.IncludeTagged,
+	}
+}
+
+func (m *Model) refreshDiff(i int) {
+	it := &m.review[i]
+	if len(it.proposal.Tags) == 0 {
+		it.diff = "(no label yet: press e to type one)"
+		return
+	}
+	previews, err := featuretag.PreviewPatches(m.opts.Dir, []featuretag.AnnotationPatch{m.patch(*it)})
+	switch {
+	case err != nil:
+		it.diff = "Preview error: " + err.Error()
+	case len(previews) > 0 && previews[0].Unified != "":
+		it.diff = previews[0].Unified
+	default:
+		it.diff = "(no change)"
+	}
+}
+
+func (m *Model) updateReview(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	if m.editing {
+		return m.updateEdit(msg)
+	}
+	m.move(key, len(m.review))
+	switch key {
+	case " ":
+		m.review[m.cursor].accepted = !m.review[m.cursor].accepted
+	case "a", "u":
+		for i := range m.review {
+			m.review[i].accepted = key == "a"
+		}
+	case "e":
+		p := m.review[m.cursor].proposal
+		m.editing, m.editField = true, 0
+		m.tagInput.SetValue(strings.Join(p.Tags, ","))
+		m.tktInput.SetValue(strings.Join(p.Tickets, " "))
+		m.tagInput.Focus()
+		m.tktInput.Blur()
+	case "d":
+		runner, err := m.runner()
+		if err != nil || runner.Kind == agent.KindNone {
+			m.errMsg = "A deeper look needs a coding agent."
+			return m, nil
+		}
+		idx, dossier, catalog := m.cursor, m.review[m.cursor].dossier, m.checkedNames()
+		return m, m.wait("Taking a deeper look at "+dossier.Method+"...", func() tea.Msg {
+			p, err := runner.DeepInspectMethod(context.Background(), catalog, true, dossier)
+			return msgDeepInspected{idx: idx, proposal: p, err: err}
+		})
+	case "esc":
+		m.goTo(stepNames)
+	case "enter":
+		return m, m.apply()
+	}
+	return m, nil
+}
+
+func (m *Model) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.editing = false
+	case "tab", "up", "down":
+		m.editField = 1 - m.editField
+		if m.editField == 0 {
+			m.tktInput.Blur()
+			m.tagInput.Focus()
+		} else {
+			m.tagInput.Blur()
+			m.tktInput.Focus()
+		}
+	case "enter":
+		var tags []string
+		for _, part := range strings.Split(m.tagInput.Value(), ",") {
+			if t := agent.NormalizeTag(part); t != "" {
+				tags = append(tags, t)
 			}
 		}
-		m.reviewItems = append(m.reviewItems, reviewItem{
-			dossier:  d,
-			proposal: p,
-			accepted: len(p.Tags) > 0,
-		})
+		if len(tags) == 0 {
+			m.errMsg = "Type at least one name."
+			return m, nil
+		}
+		tickets := gitmine.ExtractKeys(strings.ToUpper(m.tktInput.Value()))
+		if _, err := featuretag.FormatDirective(tags, tickets, ""); err != nil {
+			m.errMsg = err.Error()
+			return m, nil
+		}
+		it := &m.review[m.cursor]
+		it.proposal.Tags, it.proposal.Tickets, it.accepted = tags, tickets, true
+		m.refreshDiff(m.cursor)
+		m.editing = false
+		m.errMsg = ""
+	default:
+		var cmd tea.Cmd
+		if m.editField == 0 {
+			m.tagInput, cmd = m.tagInput.Update(msg)
+		} else {
+			m.tktInput, cmd = m.tktInput.Update(msg)
+		}
+		return m, cmd
 	}
-	for i := range m.reviewItems {
-		m.refreshSingleReviewDiff(i)
-	}
+	return m, nil
 }
 
-func (m *Model) refreshSingleReviewDiff(idx int) {
-	if idx < 0 || idx >= len(m.reviewItems) {
-		return
-	}
-	it := &m.reviewItems[idx]
-	// Recompute NewTags badge relative to KnownFeatures.
-	knownSet := map[string]bool{}
-	if m.disc != nil {
-		for _, k := range m.disc.KnownFeatures {
-			knownSet[k] = true
-		}
-	}
-	var newTags []string
-	for _, t := range it.proposal.Tags {
-		if t != featuretag.AllFeatures && len(knownSet) > 0 && !knownSet[t] {
-			newTags = append(newTags, t)
-		}
-	}
-	it.proposal.NewTags = newTags
-
-	if len(it.proposal.Tags) == 0 {
-		it.diff = "(no tags set — press 'e' to enter tags)"
-		return
-	}
-	previews, err := featuretag.PreviewPatches(m.opts.Dir, []featuretag.AnnotationPatch{
-		{
-			File:                it.dossier.File,
-			FuncName:            it.dossier.FuncName,
-			FuncLine:            it.dossier.FuncLine,
-			Tags:                it.proposal.Tags,
-			Tickets:             it.proposal.Tickets,
-			KeepExistingTickets: m.includeTagged,
-		},
-	})
-	if err != nil {
-		it.diff = "Preview error: " + err.Error()
-		return
-	}
-	if len(previews) > 0 && previews[0].Unified != "" {
-		it.diff = previews[0].Unified
-	} else {
-		it.diff = "(no change — directive already matches)"
-	}
-}
-
-func (m *Model) cmdApplyAcceptedProposals() tea.Cmd {
+func (m *Model) apply() tea.Cmd {
 	var patches []featuretag.AnnotationPatch
-	tagSet := map[string]bool{}
-	var allTags []string
-	for _, item := range m.reviewItems {
-		if !item.accepted || len(item.proposal.Tags) == 0 {
+	var tags []string
+	for _, it := range m.review {
+		if !it.accepted || len(it.proposal.Tags) == 0 {
 			continue
 		}
-		if m.opts.RequireTicket && len(item.proposal.Tickets) == 0 {
-			m.errMsg = fmt.Sprintf("%s requires a Jira ticket (press 'e' to add one, or uncheck it)", item.proposal.FuncName)
+		if m.opts.RequireTicket && len(it.proposal.Tickets) == 0 {
+			m.errMsg = it.dossier.Method + " needs a Jira ticket: press e to add one, or untick it."
 			return nil
 		}
-		for _, t := range item.proposal.Tags {
-			if t != featuretag.AllFeatures && !tagSet[t] {
-				tagSet[t] = true
-				allTags = append(allTags, t)
-			}
-		}
-		patches = append(patches, featuretag.AnnotationPatch{
-			File:                item.dossier.File,
-			FuncName:            item.dossier.FuncName,
-			FuncLine:            item.dossier.FuncLine,
-			Tags:                item.proposal.Tags,
-			Tickets:             item.proposal.Tickets,
-			KeepExistingTickets: m.includeTagged,
-		})
+		patches = append(patches, m.patch(it))
+		tags = append(tags, it.proposal.Tags...)
 	}
 	if len(patches) == 0 {
-		m.errMsg = "No proposals selected to apply."
+		m.errMsg = "Nothing is ticked."
 		return nil
 	}
 
-	// Also include any selected catalog tags from Guided Step 1.
-	for _, ci := range m.catItems {
-		if ci.selected && ci.tag != "" && !tagSet[ci.tag] {
-			tagSet[ci.tag] = true
-			allTags = append(allTags, ci.tag)
+	// A first run creates the features list; later runs only extend one.
+	writeList := m.setup || len(m.opts.Features) > 0
+	tags = append(tags, m.checkedNames()...)
+	if len(m.opts.Features) == 0 {
+		// Names already used in the code must be on a new list too.
+		for _, sig := range m.disc.FeatureSignals {
+			if sig.Source == "annotation" {
+				tags = append(tags, sig.Tag)
+			}
 		}
 	}
-	sort.Strings(allTags)
+	sort.Strings(tags)
 
-	opts := m.opts
-	m.loading = true
-	m.loadingMsg = fmt.Sprintf("Applying %d annotation(s) and running featuretag lint...", len(patches))
-	return tea.Batch(m.spin.Tick, func() tea.Msg {
-		var added []string
-		if opts.FeaturesFile != "" && len(allTags) > 0 {
-			var err error
-			added, err = featuretag.UpdateFeaturesFile(opts.Dir, opts.FeaturesFile, allTags)
+	opts, cfgFile, saved := m.opts, m.cfg.ConfigFile, m.savedLines()
+	return m.wait(fmt.Sprintf("Writing %d labels...", len(patches)), func() tea.Msg {
+		lines := saved
+		if writeList {
+			added, err := featuretag.AddFeatures(opts.Dir, cfgFile, tags)
 			if err != nil {
 				return msgApplied{err: err}
+			}
+			if len(added) > 0 {
+				lines = append(lines, fmt.Sprintf("Added to features in %s: %s", cfgFile, strings.Join(added, ", ")))
 			}
 		}
 		previews, err := featuretag.ApplyPatches(opts.Dir, patches)
 		if err != nil {
 			return msgApplied{err: err}
 		}
-		changedFiles := 0
-		for _, pr := range previews {
-			if pr.Changed {
-				changedFiles++
-			}
-		}
-		lintSummary := ""
-		if rep, lintErr := featuretag.Lint(opts); lintErr == nil {
-			if len(rep.Problems) == 0 {
-				lintSummary = fmt.Sprintf(" · lint passed (%d entry points)", rep.EntryPoints)
-			} else {
-				lintSummary = fmt.Sprintf(" · %d lint problem(s) remain", len(rep.Problems))
-			}
-		}
-		featMsg := ""
-		if len(added) > 0 {
-			featMsg = fmt.Sprintf(" · added %v to %s", added, opts.FeaturesFile)
-		}
-		return msgApplied{
-			summary: fmt.Sprintf("Annotated %d method(s) in %d file(s)%s%s", len(patches), changedFiles, featMsg, lintSummary),
-		}
-	})
-}
-
-func (m *Model) cmdRunBlast() tea.Cmd {
-	opts := m.opts
-	symMode := m.blastSymbolMode
-	target := strings.TrimSpace(m.blastTarget)
-	base := m.blastBase
-	head := m.blastHead
-	wt := m.blastWorktree
-
-	return func() tea.Msg {
-		if symMode && target != "" {
-			rep, err := featuretag.BlastTarget(opts, target)
-			return msgBlastReady{report: rep, err: err}
-		}
-		var d *featuretag.Diff
-		var err error
-		if wt {
-			d, err = featuretag.GitWorktreeDiff(opts.Dir, base)
-		} else {
-			d, err = featuretag.GitDiff(opts.Dir, base, head)
-		}
+		lines = append(lines, fmt.Sprintf("Labeled %d handlers in %d files.", len(patches), len(previews)))
+		reloaded, err := featuretag.LoadOptions(opts.Dir, cfgFile)
 		if err != nil {
-			return msgBlastReady{err: err}
+			return msgApplied{err: err}
 		}
-		rep, err := featuretag.BlastDiff(opts, d)
-		return msgBlastReady{report: rep, err: err}
-	}
-}
-
-func (m *Model) cmdSaveInit(jumpAnnotate bool) tea.Cmd {
-	var entryPkgs []string
-	for _, item := range m.initPkgs {
-		if item.selected {
-			entryPkgs = append(entryPkgs, item.pkg)
+		if rep, err := featuretag.Lint(reloaded); err != nil {
+			lines = append(lines, "lint could not run: "+err.Error())
+		} else if len(rep.Problems) > 0 {
+			lines = append(lines, fmt.Sprintf("lint: %d problem(s) remain. Run `featuretag lint` to see them.", len(rep.Problems)))
+		} else {
+			lines = append(lines, "lint passed.")
 		}
-	}
-	opts := m.opts
-	reqTicket := m.initRequireTicket
-	useFeatures := m.initUseFeatures
-	instSkill := m.initInstallSkill
-	instRule := m.initInstallRule
-	allowAgentsMD := m.initAllowAgentsMD
-	instHook := m.initInstallHook
-	var knownFeatures []string
-	if m.disc != nil {
-		knownFeatures = append(knownFeatures, m.disc.KnownFeatures...)
-	}
-
-	m.loading = true
-	m.loadingMsg = "Writing .featuretag.yml and agent customizations..."
-	return tea.Batch(m.spin.Tick, func() tea.Msg {
-		featuresFile := ""
-		if useFeatures {
-			featuresFile = opts.FeaturesFile
-			if featuresFile == "" {
-				featuresFile = "features.txt"
-			}
-		}
-		if err := featuretag.WriteConfigFile(opts.Dir, "", featuretag.ConfigInit{
-			EntryPkgs:     entryPkgs,
-			RequireTicket: reqTicket,
-			AllOn:         opts.AllOn,
-			FeaturesFile:  featuresFile,
-			Ignore:        opts.Ignore,
-			Algo:          opts.Algo,
-		}); err != nil {
-			return msgInitSaved{err: err}
-		}
-		if featuresFile != "" {
-			if _, err := featuretag.UpdateFeaturesFile(opts.Dir, featuresFile, knownFeatures); err != nil {
-				return msgInitSaved{err: err}
-			}
-		}
-		var writtenSkills int
-		if instSkill || instRule || allowAgentsMD || instHook {
-			res, err := skills.Install(skills.InstallOptions{
-				Dir:      opts.Dir,
-				Target:   skills.TargetAll,
-				WithRule: instRule,
-				AgentsMD: allowAgentsMD,
-				WithHook: instHook,
-			})
-			if err != nil {
-				return msgInitSaved{err: err}
-			}
-			writtenSkills = len(res.Written)
-		}
-		return msgInitSaved{
-			summary:      fmt.Sprintf("Saved .featuretag.yml (entry_pkgs=%v) and %d agent customization file(s)", entryPkgs, writtenSkills),
-			jumpAnnotate: jumpAnnotate,
-		}
+		return msgApplied{lines: lines}
 	})
-}
-
-func pkgListMatches(filters []string, relPkg string) bool {
-	for _, p := range filters {
-		p = strings.TrimPrefix(strings.TrimSuffix(p, "/"), "./")
-		if p == relPkg || p == "..." || (strings.HasSuffix(p, "/...") && (relPkg == strings.TrimSuffix(p, "/...") || strings.HasPrefix(relPkg, strings.TrimSuffix(p, "...")))) {
-			return true
-		}
-	}
-	return false
-}
-
-func svcListMatches(filters []string, sg featuretag.ServiceGroup) bool {
-	for _, f := range filters {
-		if strings.EqualFold(strings.TrimSpace(f), sg.ID) || strings.EqualFold(strings.TrimSpace(f), sg.Receiver) {
-			return true
-		}
-	}
-	return false
 }

@@ -206,16 +206,21 @@ func TestLoadOptions(t *testing.T) {
 		t.Error("a named config file that does not exist should be an error")
 	}
 
-	if known, err := (Options{}).knownFeatures(dir); known != nil || err != nil {
-		t.Errorf("no features file should allow every tag: %v, %v", known, err)
+	if known := (Options{}).knownFeatures(); known != nil {
+		t.Errorf("no features list should allow every tag: %v", known)
 	}
-	if _, err := (Options{FeaturesFile: "features.txt"}).knownFeatures(dir); err == nil {
-		t.Error("a named features file that does not exist should be an error")
+	write(ConfigFile, "features: [billing, user]\nagent: claude\n")
+	o, err = LoadOptions(dir, "")
+	if err != nil || o.Agent != "claude" || !reflect.DeepEqual(o.knownFeatures(), map[string]bool{"billing": true, "user": true}) {
+		t.Errorf("features list: got %+v, %v", o, err)
 	}
-	write("features.txt", "# tags\nbilling\n\nuser\n")
-	known, err := (Options{FeaturesFile: "features.txt"}).knownFeatures(dir)
-	if err != nil || !reflect.DeepEqual(known, map[string]bool{"billing": true, "user": true}) {
-		t.Errorf("features file: got %v, %v", known, err)
+	write(ConfigFile, "features_file: features.txt\n")
+	if _, err := LoadOptions(dir, ""); err == nil || !strings.Contains(err.Error(), "features:") {
+		t.Errorf("features_file should say what replaces it: %v", err)
+	}
+	write(ConfigFile, "features: [Bad]\n")
+	if _, err := LoadOptions(dir, ""); err == nil {
+		t.Error("an invalid feature name should be an error")
 	}
 
 	write(ConfigFile, "# only comments\n")

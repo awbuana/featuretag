@@ -19,7 +19,9 @@ const ConfigFile = ".featuretag.yml"
 // apart from an explicit zero value, so the file only overrides what it names.
 type fileConfig struct {
 	Patterns     []string `yaml:"patterns"`
-	FeaturesFile *string  `yaml:"features_file"`
+	Features     []string `yaml:"features"`
+	Agent        *string  `yaml:"agent"`
+	FeaturesFile any      `yaml:"features_file"` // removed; kept to explain the error
 	Algo         *string  `yaml:"algo"`
 	AllOn        []string `yaml:"all_on"`
 	Ignore       []string `yaml:"ignore"`
@@ -64,7 +66,19 @@ func LoadOptions(dir, file string) (Options, error) {
 		o.Patterns = c.Patterns
 	}
 	if c.FeaturesFile != nil {
-		o.FeaturesFile = *c.FeaturesFile
+		return o, fmt.Errorf("%s: features_file was removed: delete it and list the names under features:, for example features: [billing, login]", file)
+	}
+	for _, f := range c.Features {
+		if !tagRE.MatchString(f) || f == AllFeatures {
+			return o, fmt.Errorf("%s: invalid feature %q: use lowercase letters, digits, - and _ (%q is built in)", file, f, AllFeatures)
+		}
+	}
+	o.Features = c.Features
+	if c.Agent != nil {
+		if *c.Agent != "agy" && *c.Agent != "claude" {
+			return o, fmt.Errorf("%s: unknown agent %q (want agy or claude)", file, *c.Agent)
+		}
+		o.Agent = *c.Agent
 	}
 	if c.Algo != nil {
 		o.Algo = *c.Algo

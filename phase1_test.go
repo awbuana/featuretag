@@ -255,33 +255,34 @@ func TestPatchConfigAndLintRoundTrip(t *testing.T) {
 		"go.mod": "module patchmod\n\ngo 1.26.0\n",
 		"grpc/server.go": `package grpc
 
+import "context"
+
 type BillingServer struct{}
 
-func (s *BillingServer) NoDoc() {}
+func (s *BillingServer) NoDoc(ctx context.Context) {}
 
 // WithDoc handles invoice creation.
-func (s *BillingServer) WithDoc() {}
+func (s *BillingServer) WithDoc(ctx context.Context) {}
 
 // Malformed had a space after slashes.
 //
 // featuretag:old
-func (s *BillingServer) Malformed() {}
+func (s *BillingServer) Malformed(ctx context.Context) {}
 
 // Existing keeps its ticket when re-tagged.
 //
 //featuretag:billing // BILL-10
-func (s *BillingServer) Existing() {}
+func (s *BillingServer) Existing(ctx context.Context) {}
 `,
 	})
 
 	if err := WriteConfigFile(dir, "", ConfigInit{
 		EntryPkgs:     []string{"grpc/..."},
 		RequireTicket: true,
-		FeaturesFile:  "features.txt",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	added, err := UpdateFeaturesFile(dir, "features.txt", []string{"billing", "payment", "all", "billing"})
+	added, err := AddFeatures(dir, "", []string{"billing", "payment", "all", "billing"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +342,7 @@ func (s *BillingServer) Existing() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(after), "// WithDoc handles invoice creation.\n//\n//featuretag:billing,payment // PAY-2\nfunc (s *BillingServer) WithDoc() {}") {
+	if !strings.Contains(string(after), "// WithDoc handles invoice creation.\n//\n//featuretag:billing,payment // PAY-2\nfunc (s *BillingServer) WithDoc(ctx context.Context) {}") {
 		t.Errorf("canonical doc directive placement mismatch:\n%s", string(after))
 	}
 }

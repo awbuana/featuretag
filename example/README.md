@@ -11,7 +11,7 @@ depend on the tool.
 | `store/`, `store/pg/` | Interfaces and the Postgres implementation (not annotated) |
 | `cmd/server/` | Wiring: shows the call graph which implementation flows where |
 | `e2e/` | Feature suites, gated by `FEATURETAG_FEATURES` |
-| `features.txt` | Allowed feature tags (opt-in via `features_file`) |
+| `.featuretag.yml` `features:` | Allowed feature tags (optional) |
 | `.featuretag.yml` | Which packages need tags (`entry_pkgs`), whether they need a Jira ticket (`jira.require_ticket`), and which paths select everything (`all_on`) |
 
 From the repository root:

@@ -81,7 +81,7 @@ func TestRunStopHook(t *testing.T) {
 	files := map[string]string{
 		"go.mod":          "module hookmod\n\ngo 1.26.0\n",
 		".featuretag.yml": "entry_pkgs: [grpc]\n",
-		"grpc/s.go":       "package grpc\ntype S struct{}\nfunc (S) Missing() {}\n",
+		"grpc/s.go":       "package grpc\nimport \"context\"\ntype S struct{}\nfunc (S) Missing(context.Context) {}\n",
 	}
 	for rel, content := range files {
 		p := filepath.Join(dir, rel)

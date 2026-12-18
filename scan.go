@@ -274,9 +274,10 @@ func (m *moduleMeta) scanPackage(pm *pkgMeta, known map[string]bool, isEntry, re
 	// (e.g. `type Exported = unexported`) so receiverExported matches go/types.
 	var aliases map[string]string
 	type parsedFile struct {
-		fset *token.FileSet
-		file *ast.File
-		rel  string
+		generated bool
+		fset      *token.FileSet
+		file      *ast.File
+		rel       string
 	}
 	var entryFiles []parsedFile
 
@@ -322,7 +323,7 @@ func (m *moduleMeta) scanPackage(pm *pkgMeta, known map[string]bool, isEntry, re
 					}
 				}
 			}
-			entryFiles = append(entryFiles, parsedFile{fset: fset, file: af, rel: rel})
+			entryFiles = append(entryFiles, parsedFile{fset: fset, file: af, rel: rel, generated: generatedHeaderRE.Match(src)})
 			continue
 		}
 
@@ -345,7 +346,7 @@ func (m *moduleMeta) scanPackage(pm *pkgMeta, known map[string]bool, isEntry, re
 					if f != AllFeatures && !known[f] {
 						problems = append(problems, Problem{
 							Pos:     posStr(fset, rel, a.pos),
-							Message: fmt.Sprintf("unknown feature %q on %s (add it to the features file)", f, fnName),
+							Message: fmt.Sprintf("unknown feature %q on %s (add it to features in .featuretag.yml)", f, fnName),
 						})
 					}
 				}
@@ -373,12 +374,12 @@ func (m *moduleMeta) scanPackage(pm *pkgMeta, known map[string]bool, isEntry, re
 					if f != AllFeatures && !known[f] {
 						problems = append(problems, Problem{
 							Pos:     posStr(pf.fset, pf.rel, a.pos),
-							Message: fmt.Sprintf("unknown feature %q on %s (add it to the features file)", f, fnName),
+							Message: fmt.Sprintf("unknown feature %q on %s (add it to features in .featuretag.yml)", f, fnName),
 						})
 					}
 				}
 			}
-			if fd.Recv == nil || !fd.Name.IsExported() || !astReceiverExported(fd, aliases) {
+			if pf.generated || !isHandler(pf.file, fd) {
 				continue
 			}
 			entryPoints++
@@ -438,11 +439,6 @@ func astRecvBase(fd *ast.FuncDecl, aliases map[string]string) (ptr bool, baseNam
 		name = resolveAlias(name, aliases)
 	}
 	return ptr, name, true
-}
-
-func astReceiverExported(fd *ast.FuncDecl, aliases map[string]string) bool {
-	_, name, ok := astRecvBase(fd, aliases)
-	return ok && ast.IsExported(name)
 }
 
 // astFuncName formats fd identically to program.name(ssaFunc) (e.g.

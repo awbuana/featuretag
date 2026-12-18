@@ -172,12 +172,7 @@ func Discover(opts Options) (*Discovery, error) {
 	if err != nil {
 		return nil, err
 	}
-	knownMap, err := opts.knownFeatures(dir)
-	if err != nil && opts.FeaturesFile != "" {
-		// During Day-0 discovery, tolerate a missing features file only if default/unset;
-		// if explicitly configured and missing, surface the error just like Select/Lint.
-		return nil, err
-	}
+	knownMap := opts.knownFeatures()
 
 	out := &Discovery{
 		Dir:        dir,
@@ -204,7 +199,7 @@ func Discover(opts Options) (*Discovery, error) {
 
 	for tag := range knownMap {
 		featureSet[tag] = true
-		addSignal(tag, "features_file", opts.FeaturesFile)
+		addSignal(tag, "config", ConfigFile)
 	}
 
 	// Scan every module package AST for candidate services, methods, and symbols.
@@ -286,10 +281,7 @@ func Discover(opts Options) (*Discovery, error) {
 				})
 
 				// Entry methods are exported methods on exported receivers.
-				if fd.Recv == nil || !fd.Name.IsExported() || !astReceiverExported(fd, aliases) {
-					continue
-				}
-				if !inEntry && strings.HasPrefix(fd.Name.Name, "MustEmbedUnimplemented") {
+				if !isHandler(pf.file, fd) || ast.IsGenerated(pf.file) {
 					continue
 				}
 				ptr, recvName, ok := astRecvBase(fd, aliases)
@@ -406,12 +398,6 @@ func Discover(opts Options) (*Discovery, error) {
 		}
 	}
 
-	// Fallback: if neither entry_pkgs nor heuristics matched any service, expose all
-	// discovered services with exported receiver methods so the user can still pick any struct.
-	if len(out.Services) == 0 && len(out.CandidatePkgs) > 0 {
-		out.Services, _ = collectAllServicesFallback(meta)
-	}
-
 	sort.Slice(out.CandidatePkgs, func(i, j int) bool {
 		if out.CandidatePkgs[i].InEntryPkgs != out.CandidatePkgs[j].InEntryPkgs {
 			return out.CandidatePkgs[i].InEntryPkgs
@@ -442,11 +428,11 @@ func Discover(opts Options) (*Discovery, error) {
 	scanRepoFeatureSignals(dir, addSignal)
 
 	for _, sig := range out.FeatureSignals {
-		if sig.Source == "features_file" || sig.Source == "annotation" {
+		if sig.Source == "config" || sig.Source == "annotation" {
 			featureSet[sig.Tag] = true
 		}
 	}
-	// If no features_file or annotations exist yet, seed KnownFeatures from test/proto signals.
+	// If no configured features or annotations exist yet, seed KnownFeatures from test/proto signals.
 	if len(featureSet) == 0 {
 		for _, sig := range out.FeatureSignals {
 			featureSet[sig.Tag] = true
@@ -535,76 +521,6 @@ func scanMainSymbols(meta *moduleMeta, pm *pkgMeta) []SymbolInfo {
 		}
 	}
 	return syms
-}
-
-func collectAllServicesFallback(meta *moduleMeta) ([]ServiceGroup, error) {
-	var groups []ServiceGroup
-	for _, pm := range meta.pkgs {
-		if pm.name == "main" {
-			continue
-		}
-		relPkg := meta.relPkg(pm.pkgPath)
-		qual := meta.pkgQualifier(pm.pkgPath)
-		aliases, parsedFiles, err := parsePkgFiles(meta, pm, false)
-		if err != nil {
-			return nil, err
-		}
-		byRecv := map[string]*ServiceGroup{}
-		var order []string
-		for _, pf := range parsedFiles {
-			for _, d := range pf.file.Decls {
-				fd, ok := d.(*ast.FuncDecl)
-				if !ok || fd.Recv == nil || !fd.Name.IsExported() || !astReceiverExported(fd, aliases) {
-					continue
-				}
-				ptr, recvName, ok := astRecvBase(fd, aliases)
-				if !ok {
-					continue
-				}
-				sg := byRecv[recvName]
-				if sg == nil {
-					id := relPkg + "." + recvName
-					if relPkg == "." {
-						id = recvName
-					}
-					sg = &ServiceGroup{ID: id, RelPkg: relPkg, Receiver: recvName}
-					byRecv[recvName] = sg
-					order = append(order, recvName)
-				}
-				startPos := fd.Pos()
-				if fd.Doc != nil {
-					startPos = fd.Doc.Pos()
-				}
-				ann := parseAnnotation(fd.Doc)
-				callees, literals := extractASTBodyHints(fd.Body)
-				docText, docTickets := cleanDocAndTickets(fd.Doc)
-				sg.Methods = append(sg.Methods, EntryMethod{
-					FuncName:   astFuncName(qual, fd, aliases),
-					ServiceID:  sg.ID,
-					RelPkg:     relPkg,
-					Receiver:   recvName,
-					PtrRecv:    ptr,
-					Method:     fd.Name.Name,
-					Signature:  formatFuncSignature(fd),
-					Doc:        docText,
-					File:       pf.rel,
-					StartLine:  pf.fset.Position(startPos).Line,
-					FuncLine:   pf.fset.Position(fd.Pos()).Line,
-					EndLine:    pf.fset.Position(fd.End()).Line,
-					Tags:       ann.tags,
-					Tickets:    ann.tickets,
-					DocTickets: docTickets,
-					ASTCallees: callees,
-					Literals:   literals,
-				})
-			}
-		}
-		sort.Strings(order)
-		for _, r := range order {
-			groups = append(groups, *byRecv[r])
-		}
-	}
-	return groups, nil
 }
 
 func scorePackage(relPkg string, imports []string, inEntry bool) (int, []string) {
