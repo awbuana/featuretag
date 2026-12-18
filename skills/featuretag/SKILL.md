@@ -97,9 +97,10 @@ featuretag blast --worktree --base HEAD --format json
 featuretag blast "DB.GetUser" --format json
 ```
 
-1. **Inspect `features` and `details`:** Run only the affected feature test
-   suites (for example, `FEATURETAG_FEATURES=billing,payment go test ./e2e/...`),
-   or the full suite when `"all": true`.
+1. **Inspect `features` and `details`:** Run only the affected feature
+   tests, tagged `@<feature>` in Playwright:
+   `npx playwright test --grep "$(featuretag select --base HEAD --worktree --format grep)"`,
+   or the full suite when `"all": true`. An empty grep pattern means no test needs to run.
 2. **Fix `unannotated_entry_points`:** If your change reaches any unannotated
    handlers or consumers, annotate them (Section 3) so selective testing does
    not fall back to fail-open `all`.

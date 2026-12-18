@@ -75,6 +75,6 @@ Both `SKILL.md` and the `AGENTS.md` rule establish a strict division of labor so
    - It **never** opens `featuretag tui` (which would block a headless agent terminal) and avoids `--one-shot` (which would spawn an unnecessary nested AI CLI).
 2. **The coding agent calls `featuretag` CLI for deterministic static analysis:**
    - **RPC / DTO mandatory field changes:** Runs `featuretag blast "<Struct>.<Field>" --format json` to find every direct reader, protobuf getter (`Get<Field>()`), and composite literal omitting the field across processes `A`, `B`, `C`, plus checks `.proto` / JSON / broker wire keys.
-   - **Shared `store` / `service` edits:** Runs `featuretag blast --worktree --base HEAD --format json` to inspect affected features, run targeted `FEATURETAG_FEATURES=...` tests, and tag any `unannotated_entry_points`.
+   - **Shared `store` / `service` edits:** Runs `featuretag blast --worktree --base HEAD --format json` to inspect affected features, run the affected Playwright tests with `--grep "$(featuretag select --base HEAD --worktree --format grep)"`, and tag any `unannotated_entry_points`.
    - **Handler context & Git-mined Jira tickets:** Runs `featuretag annotate --format json` (instant static dossier, zero nested AI call) and extracts real Jira keys from the prompt or Git branch/commits—asking you instead of inventing fake ticket keys when `jira.require_ticket: true` is enabled.
    - **Final check:** Runs `featuretag lint` and ensures exit code `0`.

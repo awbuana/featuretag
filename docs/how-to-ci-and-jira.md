@@ -8,7 +8,7 @@ This guide shows how to wire `featuretag` into CI to gate test suites by affecte
 
 Important CI requirements:
 - Checkout with **`fetch-depth: 0`** so `git diff origin/<base>...HEAD` can compute the merge base.
-- Keep a **nightly (or `main` branch) full test run** (`FEATURETAG_FEATURES=all`) as a safety net for reflection or dynamic registration that static analysis cannot see.
+- Keep a **nightly (or `main` branch) full test run** (`--grep '.*'`, or no `--grep`) as a safety net for reflection or dynamic registration that static analysis cannot see.
 
 ```yaml
 name: ci
@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       features: ${{ steps.select.outputs.features }}
+      grep: ${{ steps.select.outputs.grep }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,50 +42,44 @@ jobs:
         id: select
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            featuretag select --dir ./backend \
-              --base "origin/${{ github.base_ref }}" --explain --format json > "$RUNNER_TEMP/select.json"
+            # --summary appends features, why "all" was chosen, Jira tickets,
+            # entry points and call paths to the job summary as Markdown.
+            featuretag select --dir ./backend --base "origin/${{ github.base_ref }}" \
+              --format json --summary "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/select.json"
             features=$(jq -r .selected "$RUNNER_TEMP/select.json")
-            all=$(jq -r .all "$RUNNER_TEMP/select.json")
-            {
-              echo "### Affected features: \`${features:-none}\`"
-              if [ "$all" = "true" ]; then
-                echo
-                echo "**Why \`all\` was selected:**"
-                jq -r '.all_reasons[] | "- \(.)"' "$RUNNER_TEMP/select.json"
-              fi
-              if [ "$(jq '.details | length' "$RUNNER_TEMP/select.json")" -gt 0 ]; then
-                echo
-                echo "| Feature | Jira tickets | Reached entry points |"
-                echo "|---|---|---|"
-                jq -r '.details[] | "| `\(.feature)` | \(.tickets | join(", ")) | \(.entry_points | join(", ")) |"' "$RUNNER_TEMP/select.json"
-              fi
-            } >> "$GITHUB_STEP_SUMMARY"
+            grep=$(jq -r .grep "$RUNNER_TEMP/select.json")
           else
             features=all
-            echo "### Affected features: \`all\` (push or nightly schedule)" >> "$GITHUB_STEP_SUMMARY"
+            grep='.*'
+            echo "### featuretag: \`all\` (push or nightly schedule)" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "features=$features" >> "$GITHUB_OUTPUT"
+          echo "grep=$grep" >> "$GITHUB_OUTPUT"
 
-  e2e:
+  api-tests:
     needs: scope
-    if: needs.scope.outputs.features != ''
+    if: needs.scope.outputs.grep != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.x"
-      - name: Run selected feature suites (${{ needs.scope.outputs.features }})
-        working-directory: backend
+      - uses: actions/setup-node@v4
+      - run: npm ci && npx playwright install --with-deps
+      - name: Run selected feature tests (${{ needs.scope.outputs.features }})
         env:
-          FEATURETAG_FEATURES: ${{ needs.scope.outputs.features }}
-        run: go test ./e2e/... -v
+          GREP: ${{ needs.scope.outputs.grep }}
+        run: npx playwright test --grep "$GREP"
 ```
 
-Note what `needs.scope.outputs.features` produces:
-- **`""` (empty):** Only docs, comments outside code, ignored paths (`ignore`), or `*_test.go` files changed—the `e2e` job is skipped cleanly (`if: needs.scope.outputs.features != ''`).
-- **`"billing,payment"`:** Only those feature suites run.
-- **`"all"`:** Every feature suite runs, and `all_reasons` in the job summary explains why.
+Tag each Playwright test with the features it covers, using the same names as the Go annotations:
+
+```ts
+test('pays an invoice', { tag: '@billing' }, async ({ request }) => { /* ... */ });
+```
+
+What `needs.scope.outputs.grep` holds:
+- **`""` (empty):** Only docs, comments outside code, ignored paths (`ignore`), or `*_test.go` files changed. The `api-tests` job is skipped (`if: needs.scope.outputs.grep != ''`). Keep this guard: Playwright with no `--grep` runs every test.
+- **`@(?:billing|payment)(?![\w-])`:** Only tests tagged `@billing` or `@payment` run. A tag matches only as a whole, so `@user` does not match `@user_admin`.
+- **`.*`:** Every test runs, and the job summary explains why `all` was selected.
 
 ---
 

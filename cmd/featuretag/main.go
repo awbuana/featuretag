@@ -5,6 +5,8 @@
 //
 //	featuretag select --dir ./backend --base origin/main --explain
 //	featuretag select --dir ./backend --base origin/main --format json   # with Jira tickets
+//	featuretag select --dir ./backend --base origin/main --format grep   # Playwright --grep pattern
+//	featuretag select --dir ./backend --base origin/main --format markdown   # pull request comment
 //	featuretag lint   --dir ./backend   # entry_pkgs from ./backend/.featuretag.yml
 package main
 
@@ -76,7 +78,9 @@ func usage() {
 Settings come from flags, then <dir>/.featuretag.yml, then defaults.
 
 select prints the features to test: a comma-separated list, "all", or an
-empty line when the change reaches no feature. Run "featuretag <cmd> -h" for flags.
+empty line when the change reaches no feature. --format grep prints a Playwright
+--grep pattern instead, and --format markdown a pull request comment. Run
+"featuretag <cmd> -h" for flags.
 `)
 }
 
@@ -149,7 +153,8 @@ func runSelect(args []string) error {
 	head := fs.String("head", "HEAD", "git ref holding the change")
 	worktree := fs.Bool("worktree", false, "compare --base with the working tree instead of --head")
 	explain := fs.Bool("explain", false, "print why each feature was selected, to stderr")
-	format := fs.String("format", "text", `output: "text" (comma-separated features or "all") or "json" (features with their entry points and Jira tickets)`)
+	format := fs.String("format", "text", `output: "text" (comma-separated features or "all"), "json" (features with their entry points and Jira tickets), "grep" (a Playwright --grep pattern such as "@(?:billing|payment)(?![\w-])"; ".*" for all, empty for none) or "markdown" (a pull request comment)`)
+	summary := fs.String("summary", "", `also append the "markdown" output to this file, e.g. "$GITHUB_STEP_SUMMARY"`)
 	fs.StringVar(&f.o.Algo, "algo", f.o.Algo, "call graph: vta (precise) or cha (conservative)")
 	fs.BoolVar(&f.o.FailOpen, "fail-open", f.o.FailOpen, `select "all" when a changed function reaches no annotated entry point`)
 	fs.Var((*listFlag)(&f.o.AllOn), "all-on", "changed paths in --dir that select every feature (dir/ prefix, path or glob)")
@@ -175,13 +180,36 @@ func runSelect(args []string) error {
 	if *explain {
 		sel.Explain(os.Stderr)
 	}
+	if *summary != "" {
+		if err := appendMarkdown(*summary, sel); err != nil {
+			return err
+		}
+	}
 	switch *format {
 	case "text":
 		fmt.Println(sel)
 	case "json":
 		return writeJSON(sel)
+	case "grep":
+		fmt.Println(sel.Grep())
+	case "markdown":
+		sel.Markdown(os.Stdout)
 	default:
-		return fmt.Errorf("unknown --format %q (want text or json)", *format)
+		return fmt.Errorf("unknown --format %q (want text, json, grep or markdown)", *format)
+	}
+	return nil
+}
+
+// appendMarkdown appends the Markdown summary of sel to path, creating it if
+// needed, so several steps can share a file such as $GITHUB_STEP_SUMMARY.
+func appendMarkdown(path string, sel *featuretag.Selection) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("--summary: %w", err)
+	}
+	sel.Markdown(f)
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("--summary: %w", err)
 	}
 	return nil
 }
@@ -189,6 +217,7 @@ func runSelect(args []string) error {
 // selectJSON is the --format json output.
 type selectJSON struct {
 	Selected   string               `json:"selected"` // as in text output: "all", "a,b" or ""
+	Grep       string               `json:"grep"`     // as in grep output: a Playwright --grep pattern, ".*" or ""
 	All        bool                 `json:"all"`
 	AllReasons []string             `json:"all_reasons"`
 	Features   []string             `json:"features"`
@@ -198,6 +227,7 @@ type selectJSON struct {
 func writeJSON(sel *featuretag.Selection) error {
 	out := selectJSON{
 		Selected:   sel.String(),
+		Grep:       sel.Grep(),
 		All:        sel.All,
 		AllReasons: nonNil(sel.AllReasons),
 		Features:   nonNil(sel.Features),
