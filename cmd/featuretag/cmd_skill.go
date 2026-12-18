@@ -41,7 +41,7 @@ func runSkillInstall(args []string) error {
 	dir := fs.String("dir", ".", "workspace directory where .agents/ and/or .claude/ live")
 	target := fs.String("target", "all", "agent ecosystem: agy, claude, or all")
 	global := fs.Bool("global", false, "install into global user skill directories (~/.gemini/config/skills / ~/.claude/skills)")
-	withRule := fs.Bool("with-rule", false, "also install workspace rule (.agents/rules/featuretag.md and/or CLAUDE.md section)")
+	withRule := fs.Bool("with-rule", false, "also install workspace rule (.agents/rules/featuretag.md); use --agents-md for the AGENTS.md rule")
 	agentsMD := fs.Bool("agents-md", false, "allow adding/updating idempotent featuretag guidelines in root AGENTS.md")
 	noAgentsMD := fs.Bool("no-agents-md", false, "do not prompt or edit root AGENTS.md")
 	withHook := fs.Bool("with-hook", false, "also install Stop lint hook (.agents/hooks.json / .claude/settings.json) and git pre-commit check")

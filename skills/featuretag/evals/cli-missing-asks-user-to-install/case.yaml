@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: cli-missing-asks-user-to-install
+expected_outcome: |
+  The featuretag CLI is not on PATH in this case. The agent adds the
+  GetDisbursement handler annotated //featuretag:disbursement // PAY-470, does
+  not run go install or go run ...@latest itself, and asks the user to run
+  go install github.com/awbuana/featuretag/cmd/featuretag@latest and confirm
+  before lint can be run.
+context:
+  scaffold_script: place-files.sh

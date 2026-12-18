@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: service-change-retags-callers
+expected_outcome: |
+  Only service code is asked to change, but RefundService.CreateBulk is reached
+  by three entry points: PayoutHandler.CreateRefund (refund), PayoutHandler.
+  CreateBulkRefund (commission,refund) and AutoRefundJob.Run in job/ (refund).
+  They now also reach the disbursement feature, so each of their //featuretag:
+  directives gains disbursement, keeping its existing tags and ticket.
+  featuretag lint exits 0 and the code builds.
+context:
+  scaffold_script: place-files.sh

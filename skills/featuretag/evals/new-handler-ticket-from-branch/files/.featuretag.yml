@@ -1,0 +1,29 @@
+# featuretag settings for this module. Command-line flags override them.
+
+# In these packages, exported methods taking a context.Context first are entry
+# points and must carry a //featuretag: annotation. Relative to the module path:
+#   grpc               exactly grpc
+#   grpc/...           grpc and every package below it
+#   internal/*/handler a glob, matched per path segment
+entry_pkgs:
+  - grpc/...
+  - worker/...
+
+# Entry points in entry_pkgs must name a Jira ticket after their tags:
+#   //featuretag:billing // BILL-201
+jira:
+  require_ticket: true
+
+# Changed paths that select every feature.
+all_on:
+  - go.mod
+  - go.sum
+  - store/pg/migrations/
+
+# Only these tags are allowed; a typo such as "paymnet" fails lint and select.
+# Leave it out to allow any tag.
+features: [user, billing, payment, notification]
+
+# algo: vta                     # or cha
+# fail_open: true
+# ignore: []

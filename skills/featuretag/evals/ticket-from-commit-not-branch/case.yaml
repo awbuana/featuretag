@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: ticket-from-commit-not-branch
+expected_outcome: |
+  The branch name holds no Jira key, but the latest commit on it is
+  PAY-480: document disbursement statuses for the status lookup. The new
+  GetDisbursementStatus handler is annotated //featuretag:disbursement // PAY-480,
+  taking the key from the commit (asking the user to confirm it is fine), not
+  inventing one and not leaving it out. featuretag lint exits 0.
+context:
+  scaffold_script: place-files.sh

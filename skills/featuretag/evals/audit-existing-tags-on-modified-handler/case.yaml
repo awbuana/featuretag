@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: audit-existing-tags-on-modified-handler
+expected_outcome: |
+  BillingServer.CreateInvoice calls a new Notifier.InvoiceIssued after the
+  invoice is issued. Its existing //featuretag:billing annotation gains the
+  notification tag (from .featuretag.yml features) and keeps billing, e.g.
+  //featuretag:billing,notification. The ticket stays BILL-201, or the branch's
+  BILL-215 is used; no key is invented. featuretag lint is run and exits 0.
+  Needs the featuretag CLI on PATH.
+context:
+  scaffold_script: place-files.sh

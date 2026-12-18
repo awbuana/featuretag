@@ -32,7 +32,7 @@ func runInit(args []string) error {
 	oneShot := fs.Bool("one-shot", false, "run single-pass headless discovery & classification")
 	apply := fs.Bool("apply", false, "write .featuretag.yml, //featuretag: comments, and skills")
 	withSkill := fs.Bool("with-skill", true, "install .agents/skills/featuretag/SKILL.md and .claude/skills/featuretag/SKILL.md when applying")
-	withRule := fs.Bool("with-rule", false, "also install workspace rule (.agents/rules/featuretag.md / CLAUDE.md)")
+	withRule := fs.Bool("with-rule", false, "also install workspace rule (.agents/rules/featuretag.md); use --agents-md for the AGENTS.md rule")
 	agentsMD := fs.Bool("agents-md", false, "allow adding/updating idempotent featuretag guidelines in root AGENTS.md")
 	noAgentsMD := fs.Bool("no-agents-md", false, "do not prompt or edit root AGENTS.md")
 	withHook := fs.Bool("with-hook", false, "also install Stop lint hook and git pre-commit check")

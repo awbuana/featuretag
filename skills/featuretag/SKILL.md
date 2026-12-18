@@ -31,9 +31,19 @@ spans every feature (`//featuretag:all`).
    whenever you need call-graph blast radius, static handler dossiers, git-mined
    Jira tickets, or lint verification. Avoid `--one-shot` (which spawns a nested
    AI CLI) unless the user explicitly asks for bulk automated onboarding.
-   - If `featuretag` is not on `PATH`, run it via
-     `go run github.com/awbuana/featuretag/cmd/featuretag@latest <subcommand>`
-     (or install it once with `go install github.com/awbuana/featuretag/cmd/featuretag@latest`).
+   - If `featuretag` is not on `PATH` (`command -v featuretag` finds nothing),
+     **stop and ask the user to install it** instead of installing or running
+     it yourself (no `go install` / `go run ...@latest` from the agent shell:
+     that fetches and executes remote code the user has not approved). Give
+     them the command to run:
+
+     ```bash
+     go install github.com/awbuana/featuretag/cmd/featuretag@latest
+     ```
+
+     and remind them that `$(go env GOPATH)/bin` must be on `PATH`. Continue
+     with the CLI steps once they confirm it is installed; you can still write
+     the `//featuretag:` annotations meanwhile.
 
 ---
 
@@ -125,6 +135,12 @@ func (s *BillingServer) PayInvoice(ctx context.Context, req *PayInvoiceRequest) 
 - **Check allowed tags first:** If `.featuretag.yml` has a `features:` list,
   reuse its tags whenever they fit. Only add a tag to the list when introducing a
   genuinely new product feature.
+- **Audit existing tags on modified handlers:** `featuretag lint` only checks
+  that an annotation exists and uses valid tag names—it will not warn when a
+  handler already tagged (e.g. `//featuretag:commission,refund`) is modified or
+  calls a service belonging to another feature in `.featuretag.yml` (e.g.
+  `disbursement`). Always review the handler's current tags against the
+  services/domains it calls and add any missing tags.
 - **Jira tickets (`\b[A-Z][A-Z0-9_]+-[0-9]+\b`):** Put real Jira keys after a
   second `//` (`//featuretag:billing // BILL-201`). Extract tickets from the
   user's prompt, current Git branch (`git rev-parse --abbrev-ref HEAD`), or

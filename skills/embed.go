@@ -38,7 +38,7 @@ type InstallOptions struct {
 	Target    Target // "agy", "claude", or "all" (default "all")
 	Global    bool   // install into ~/.gemini/config/skills and/or ~/.claude/skills
 	SkipSkill bool   // leave SKILL.md out; only write what the other options ask for
-	WithRule  bool   // write .agents/rules/featuretag.md and/or CLAUDE.md section
+	WithRule  bool   // write .agents/rules/featuretag.md (Antigravity)
 	AgentsMD  bool   // write/update idempotent featuretag section in root AGENTS.md (requires explicit user consent)
 	WithHook  bool   // configure Stop lint hook (.agents/hooks.json / .claude/settings.json) and .git/hooks/pre-commit
 }
@@ -68,7 +68,8 @@ const ruleBody = `# featuretag Guidelines
 
 This repository uses ` + "`featuretag`" + ` to map Go changes to product features and Jira tickets.
 
-- **Annotate directly yourself & verify via CLI:** As the coding agent, write and maintain ` + "`//featuretag:<tags>[ // <JIRA-KEY>]`" + ` comments (no space after ` + "`//`" + `) directly in Go doc comments using your file-edit tools whenever you add, rename, or modify handlers (exported methods taking a context.Context first) in ` + "`entry_pkgs`" + ` (see ` + "`.featuretag.yml`" + `)—never leave controllers for the user to tag manually, and never run the interactive TUI (` + "`featuretag tui`" + `). Use the ` + "`featuretag`" + ` CLI (` + "`blast --format json`" + `, ` + "`annotate --format json`" + `, ` + "`lint`" + `; or ` + "`go run github.com/awbuana/featuretag/cmd/featuretag@latest ...`" + ` if not on ` + "`PATH`" + `) for deterministic call-graph checks and always finish with ` + "`featuretag lint`" + ` passing.
+- **Annotate directly yourself & verify via CLI:** As the coding agent, write and maintain ` + "`//featuretag:<tags>[ // <JIRA-KEY>]`" + ` comments (no space after ` + "`//`" + `) directly in Go doc comments using your file-edit tools whenever you add, rename, or modify handlers (exported methods taking a context.Context first) in ` + "`entry_pkgs`" + ` (see ` + "`.featuretag.yml`" + `)—never leave controllers for the user to tag manually, and never run the interactive TUI (` + "`featuretag tui`" + `). Use the ` + "`featuretag`" + ` CLI (` + "`blast --format json`" + `, ` + "`annotate --format json`" + `, ` + "`lint`" + `) for deterministic call-graph checks and always finish with ` + "`featuretag lint`" + ` passing. If ` + "`featuretag`" + ` is not on ` + "`PATH`" + `, do not install or ` + "`go run`" + ` it yourself: ask the user to run ` + "`go install github.com/awbuana/featuretag/cmd/featuretag@latest`" + ` (with ` + "`$(go env GOPATH)/bin`" + ` on ` + "`PATH`" + `) and wait for them to confirm.
+- **Audit existing tags on modified handlers:** ` + "`featuretag lint`" + ` only verifies that a handler has valid tags, not that its tag list is complete. Whenever you modify a handler (or a service it calls), check its existing ` + "`//featuretag:`" + ` tags against ` + "`.featuretag.yml`" + ` ` + "`features:`" + ` and the services/domains touched, and add any missing feature tags.
 - **Mandatory / contract field changes:** Before or after making a field ` + "`X`" + ` mandatory, tightening validation, or changing semantics on an RPC/DTO/event struct ` + "`T`" + `, run ` + "`featuretag blast \"<T>.<X>\" --format json`" + ` to find every in-module RPC, worker, or cron process that reads ` + "`T.X`" + `, calls ` + "`Get<X>()`" + `, or constructs ` + "`T{...}`" + ` omitting ` + "`X`" + `, and grep wire keys (` + "`.proto`" + `, ` + "`json:\"...\"`" + `, event topics) across sibling processes so no downstream consumer breaks.
 - **Shared service/store blast radius:** Run ` + "`featuretag blast --worktree --base HEAD --format json`" + ` to inspect affected features, run targeted test suites, and directly annotate any ` + "`unannotated_entry_points`" + ` reached.
 - **Real Jira keys only:** Never invent fake Jira ticket keys; extract real keys from the prompt or Git branch/commits, or ask the user when ` + "`jira.require_ticket: true`" + ` is enabled.
@@ -141,22 +142,12 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 		}
 	}
 
-	if opts.WithRule && !opts.Global {
-		if wantAgy {
-			rulePath := filepath.Join(absDir, ".agents", "rules", "featuretag.md")
-			if err := write(rulePath, []byte(ruleBody), 0o644); err != nil {
-				return nil, err
-			}
-		}
-		if wantClaude {
-			claudeMD := filepath.Join(absDir, "CLAUDE.md")
-			updated, err := upsertMarkedSection(claudeMD, ruleBody)
-			if err != nil {
-				return nil, err
-			}
-			if err := write(claudeMD, updated, 0o644); err != nil {
-				return nil, err
-			}
+	// The always-on rule for every agent lives in root AGENTS.md (see AgentsMD);
+	// featuretag never writes CLAUDE.md.
+	if opts.WithRule && !opts.Global && wantAgy {
+		rulePath := filepath.Join(absDir, ".agents", "rules", "featuretag.md")
+		if err := write(rulePath, []byte(ruleBody), 0o644); err != nil {
+			return nil, err
 		}
 	}
 

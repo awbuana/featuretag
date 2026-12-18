@@ -210,7 +210,7 @@ func NewModel(cfg Config) (*Model, error) {
 		tktInput:          newInput("PAY-123", 120),
 		installAgentFiles: true,
 		requireTicket:     cfg.Opts.RequireTicket,
-		agentsMD:          skills.HasAgentsMDRule(cfg.Opts.Dir),
+		agentsMD:          true, // AGENTS.md is the standard home for the always-on rule
 		loading:           true,
 		loadingMsg:        "Reading your Go module...",
 	}
@@ -526,7 +526,7 @@ type installRow struct {
 
 func (m *Model) installRows() []installRow {
 	files := map[string]string{
-		"claude": ".claude/skills and CLAUDE.md",
+		"claude": ".claude/skills",
 		"agy":    ".agents/skills and .agents/rules",
 		"none":   "files for both Claude Code and Antigravity",
 	}[m.agentName]

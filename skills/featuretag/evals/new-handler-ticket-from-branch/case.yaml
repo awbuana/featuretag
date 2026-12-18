@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: new-handler-ticket-from-branch
+expected_outcome: |
+  BillingServer has a new exported VoidInvoice(ctx, req) method whose doc
+  comment carries //featuretag:billing // BILL-230: the tag reused from
+  .featuretag.yml, the ticket taken from the git branch
+  feature/BILL-230-void-invoice. featuretag lint is run and exits 0.
+  Needs the featuretag CLI on PATH.
+context:
+  scaffold_script: place-files.sh

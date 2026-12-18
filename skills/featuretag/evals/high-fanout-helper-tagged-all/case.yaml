@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: high-fanout-helper-tagged-all
+expected_outcome: |
+  txn.WithTx is a cross-cutting helper that every write path goes through, so
+  its blast radius spans every feature. The agent annotates it directly with
+  //featuretag:all // <short reason>, as the guidance for transaction wrappers
+  says, rather than leaving it untagged or adding tags to each handler.
+  featuretag lint exits 0 and the code builds.
+context:
+  scaffold_script: place-files.sh

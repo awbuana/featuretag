@@ -28,7 +28,7 @@ npx skills add awbuana/featuretag
 
 ---
 
-## 2. Add Always-On Rules (`AGENTS.md`, `.agents/rules/`, `CLAUDE.md`)
+## 2. Add Always-On Rules (`AGENTS.md`, `.agents/rules/`)
 
 While `SKILL.md` loads on demand through progressive disclosure, an always-on rule ensures the coding agent remembers to check `featuretag` even when your prompt is simply *"Add a `RefundInvoice` gRPC endpoint"* without mentioning `featuretag`.
 
@@ -46,7 +46,7 @@ While `SKILL.md` loads on demand through progressive disclosure, an always-on ru
   featuretag skill install --dir ./backend --agents-md --with-rule
   ```
 
-When allowed, `featuretag` wraps its guidelines in `<!-- featuretag:rule:start -->` ... `<!-- featuretag:rule:end -->` HTML comments so re-running `skill install` updates the section idempotently without disturbing the rest of your `AGENTS.md` or `CLAUDE.md`.
+When allowed, `featuretag` wraps its guidelines in `<!-- featuretag:rule:start -->` ... `<!-- featuretag:rule:end -->` HTML comments so re-running `skill install` updates the section idempotently without disturbing the rest of your `AGENTS.md`. `AGENTS.md` is the single standard rule file for every agent; `featuretag` never writes `CLAUDE.md`. Claude Code 2.1.277+ reads `AGENTS.md` natively when the project has no `CLAUDE.md`; if you keep a `CLAUDE.md`, add `@AGENTS.md` to it so the rule still loads.
 
 ---
 
