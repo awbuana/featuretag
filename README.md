@@ -111,6 +111,15 @@ featuretag select --dir ./backend --base origin/main --explain
 # The same, with the entry points and Jira tickets behind each feature
 featuretag select --dir ./backend --base origin/main --format json
 
+# A Playwright --grep pattern for the tests tagged with those features (".*" for all, empty for none)
+npx playwright test --grep "$(featuretag select --dir ./backend --base origin/main --format grep)"
+
+# A pull request comment: features, Jira tickets, entry points and the call paths behind them
+featuretag select --dir ./backend --base origin/main --format markdown
+
+# One analysis for CI: JSON on stdout (with "grep"), Markdown appended to the job summary
+featuretag select --dir ./backend --base origin/main --format json --summary "$GITHUB_STEP_SUMMARY"
+
 # Uncommitted changes only
 featuretag select --dir ./backend --base HEAD --worktree
 
@@ -135,6 +144,7 @@ featuretag lint --dir ./backend
 ```json
 {
   "selected": "billing,payment",
+  "grep": "@(?:billing|payment)(?![\\w-])",
   "all": false,
   "all_reasons": [],
   "features": ["billing", "payment"],
@@ -144,6 +154,21 @@ featuretag lint --dir ./backend
   ]
 }
 ```
+
+`--format grep` turns the selection into a Playwright `--grep` pattern that matches tests tagged
+`@<feature>` (`test('...', { tag: '@billing' }, ...)`):
+
+| Selection | Output | Effect |
+|---|---|---|
+| `billing,payment` | `@(?:billing\|payment)(?![\w-])` | Runs tests tagged `@billing` or `@payment`. A tag matches only as a whole, so `@user` does not match `@user_admin`. |
+| `all` | `.*` | Runs every test, tagged or not. |
+| none | empty line | Skip the run: with no `--grep`, Playwright would run everything. |
+
+`--format markdown` writes the same information as `--explain` and `--format json` as
+GitHub-flavored Markdown: the selected features, why `all` was chosen, a table of features with
+their Jira tickets and entry points, and the call paths in a collapsed `<details>` section. Post it
+as a pull request comment, or pass `--summary "$GITHUB_STEP_SUMMARY"` to append it to the job
+summary while stdout keeps the format you chose, so CI analyzes the change only once.
 
 ## The setup wizard
 
@@ -234,7 +259,8 @@ another file. In Go, `featuretag.LoadOptions(dir, "")` gives you the same merged
 | `--config` | `.featuretag.yml` | Config file in `--dir`. If it's missing, the defaults apply. |
 | `--entry-pkgs` | | Packages whose handlers must be annotated (`lint`). |
 | `--require-ticket` | `false` | `lint`: entry points in `--entry-pkgs` must name a Jira ticket. |
-| `--format` | `text` | `select` output: `text`, or `json` with entry points and tickets per feature. |
+| `--format` | `text` | `select` output: `text`, `json` with entry points and tickets per feature, `grep` for Playwright's `--grep`, or `markdown` for a pull request comment. |
+| `--summary` | | `select`: also append the `markdown` output to this file, e.g. `$GITHUB_STEP_SUMMARY`. |
 | `--base` / `--head` | `origin/main` / `HEAD` | Compare `base...head`, from the merge base. |
 | `--all-on` | `go.mod,go.sum,*.proto` | Changed paths that select every feature: a `dir/` prefix, a path or a glob. |
 | `--ignore` | | Changed paths that select nothing. |
@@ -254,6 +280,8 @@ if err != nil { ... }
 
 sel.Explain(os.Stderr)
 fmt.Println(sel.All, sel.Features) // false [billing payment]
+fmt.Println(sel.Grep())            // @(?:billing|payment)(?![\w-]) for Playwright's --grep
+sel.Markdown(os.Stdout)            // pull request comment
 for _, f := range sel.Details {
 	fmt.Println(f.Name, f.Tickets) // billing [PAY-123 PAY-140]
 }
@@ -298,7 +326,7 @@ The walk selects every feature (`all`) in these cases:
 
 Detailed step-by-step operational guides live under [`docs/`](docs/README.md):
 
-- **[Day-0 Repository Setup & Bulk Annotation](docs/how-to-day0-setup.md)** — Setup wizard, service-by-service incremental rollout (`--service`), headless `--one-shot --apply`, and `FEATURETAG_FEATURES` test gating.
+- **[Day-0 Repository Setup & Bulk Annotation](docs/how-to-day0-setup.md)** — Setup wizard, service-by-service incremental rollout (`--service`), headless `--one-shot --apply`, and gating Playwright tests with `--format grep`.
 - **[Inspect Blast Radius & Mandatory Field Changes](docs/how-to-blast-radius.md)** — Querying branch/worktree diffs, functions, and struct fields (`featuretag blast "CreateInvoiceRequest.TaxID"`) shared across processes, plus acting on unannotated callers and high-fanout helpers.
 - **[Automate Annotations with Coding Agents](docs/how-to-coding-agents.md)** — Installing `SKILL.md`, permission-gated `AGENTS.md` updates, and `Stop` / `pre-commit` lint hooks for `agy` and Claude Code.
 - **[CI Selective Testing & Jira Traceability](docs/how-to-ci-and-jira.md)** — GitHub Actions workflow, PR blast-radius & `all_reasons` summaries, Jira enforcement, and troubleshooting.

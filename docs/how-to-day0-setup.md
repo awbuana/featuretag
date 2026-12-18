@@ -68,40 +68,24 @@ featuretag init --dir ./backend --one-shot --apply
 
 ## Step 4: Gate Your Test Suites by Feature Tag
 
-Read `FEATURETAG_FEATURES` in a small test helper so running `go test ./e2e/...` locally with the env var unset still runs everything, while CI runs only the selected features:
+Tag each Playwright test with the features it covers, using the same names as your
+`//featuretag:` annotations:
 
-```go
-package e2e
-
-import (
-	"os"
-	"strings"
-	"testing"
-)
-
-func requireFeature(t *testing.T, feature string) {
-	t.Helper()
-	sel := os.Getenv("FEATURETAG_FEATURES")
-	if sel == "" || sel == "all" {
-		return
-	}
-	for _, f := range strings.Split(sel, ",") {
-		if strings.TrimSpace(f) == feature {
-			return
-		}
-	}
-	t.Skipf("feature %q not selected (FEATURETAG_FEATURES=%s)", feature, sel)
-}
+```ts
+test('creates an invoice', { tag: '@billing' }, async ({ request }) => {
+  // ...
+});
 ```
 
-Then at the top of each feature test:
+Then run only the tests for the features a change affects:
 
-```go
-func TestBilling_CreateInvoice(t *testing.T) {
-	requireFeature(t, "billing")
-	// ...
-}
+```bash
+npx playwright test --grep "$(featuretag select --dir ./backend --base origin/main --format grep)"
 ```
+
+`--format grep` prints `.*` when every feature is selected and an empty line when none is, so skip
+the run on an empty pattern: Playwright with no `--grep` runs every test. See
+[CI Selective Testing](how-to-ci-and-jira.md) for the GitHub Actions job.
 
 ---
 
