@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"golang.org/x/tools/go/ssa"
 )
 
 // Selection is the result of [Select].
@@ -123,7 +125,10 @@ func Select(opts Options, d *Diff) (*Selection, error) {
 }
 
 func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string) error {
-	p, err := load(dir, opts.Patterns)
+	if opts.Algo != "vta" && opts.Algo != "cha" {
+		return fmt.Errorf("unknown --algo %q (want vta or cha)", opts.Algo)
+	}
+	meta, err := loadMeta(dir, opts.Patterns)
 	if err != nil {
 		return err
 	}
@@ -131,24 +136,87 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 	if err != nil {
 		return err
 	}
-	if problems := p.validate(known); len(problems) > 0 {
-		return &AnnotationError{Problems: problems}
-	}
-	cg, err := p.callGraph(opts.Algo)
+	scan, err := meta.scanModule(known, nil, false)
 	if err != nil {
 		return err
 	}
+	if len(scan.problems) > 0 {
+		return &AnnotationError{Problems: scan.problems}
+	}
 
-	seeds, unmapped := p.seeds(d, goFiles)
+	astSeeds, changedPkgs, unmapped, hasNonFunc, err := meta.inspectChangedFiles(d, goFiles)
+	if err != nil {
+		return err
+	}
 	if opts.FailOpen {
 		for _, u := range unmapped {
 			sel.selectAll(u)
 		}
 	}
+	if len(changedPkgs) == 0 {
+		return nil
+	}
+
+	// Fast paths that need neither go/types nor SSA nor VTA/CHA.
+	if !hasNonFunc {
+		if len(astSeeds) == 0 {
+			return nil
+		}
+		if canResolveFromAST(astSeeds, scan) {
+			applyASTSeeds(sel, opts, astSeeds)
+			return nil
+		}
+	}
+
+	// Determine the upper-bound active package set and initial load subset.
+	active := computeActiveSet(meta, changedPkgs, opts.Algo)
+	loaded := computeInitialLoad(meta, changedPkgs, active, opts.Algo)
+
+	var p *program
+	var seeds []seed
+	for {
+		p, err = loadSubset(meta, sortedKeys(loaded))
+		if err != nil {
+			return err
+		}
+		seeds, _ = p.seeds(d, goFiles)
+		if len(seeds) == 0 || allSeedsAnnotated(p, seeds) {
+			break
+		}
+		if opts.Algo != "vta" || len(loaded) >= len(active) {
+			break
+		}
+		frontier := p.findEscapingPackages(seeds, loaded, active)
+		if len(frontier) == 0 {
+			break
+		}
+		added := false
+		for pkg := range meta.revClosure(frontier) {
+			if active[pkg] && !loaded[pkg] {
+				loaded[pkg] = true
+				added = true
+			}
+		}
+		if !added {
+			break
+		}
+	}
+
+	// Free AST and TypesInfo before building the call graph.
+	p.releaseSyntax()
+
+	var rev map[*ssa.Function][]*ssa.Function
+	if len(seeds) > 0 && !allSeedsAnnotated(p, seeds) {
+		rev, err = p.buildReverseGraph(opts.Algo)
+		if err != nil {
+			return err
+		}
+	}
+
 	features := map[string]*featureAcc{}
 	for _, s := range seeds {
 		t := Trace{Func: p.name(s.fn), Reason: s.reason}
-		hits := p.walk(cg, s.fn)
+		hits := p.walk(rev, s.fn)
 		if len(hits) == 0 && opts.FailOpen && !isMain(s.fn) {
 			sel.selectAll(t.Func + " reaches no annotated entry point")
 		}
@@ -158,31 +226,156 @@ func analyze(sel *Selection, opts Options, dir string, d *Diff, goFiles []string
 				path.Chain = append(path.Chain, p.name(fn))
 			}
 			t.Paths = append(t.Paths, path)
-			for _, f := range h.features {
-				if f == AllFeatures {
-					sel.selectAll(p.name(h.entry) + " is tagged " + Directive + AllFeatures)
-					continue
-				}
-				acc := features[f]
-				if acc == nil {
-					acc = &featureAcc{tickets: map[string]bool{}, entries: map[string]bool{}}
-					features[f] = acc
-				}
-				acc.entries[p.name(h.entry)] = true
-				for _, tk := range path.Tickets {
-					acc.tickets[tk] = true
-				}
-			}
+			recordFeatureHits(sel, features, p.name(h.entry), h.features, path.Tickets)
 		}
 		sel.Traces = append(sel.Traces, t)
 	}
+	finalizeFeatures(sel, features)
+	return nil
+}
+
+// canResolveFromAST reports whether every seed in astSeeds can be answered
+// directly without type-checking, SSA, or a call graph:
+//   - every seed already carries a //featuretag: directive (walk stops at depth 0),
+//   - or every seed is in a package main that contains no directives at all
+//     (nothing can import package main, and isMain exempts it from FailOpen),
+//   - or no function in the entire module carries a //featuretag: directive.
+func canResolveFromAST(seeds []astSeed, scan *scanResult) bool {
+	if scan.totalTagged == 0 {
+		return true
+	}
+	for _, s := range seeds {
+		if len(s.features) > 0 {
+			continue
+		}
+		if s.pkgName == "main" && !scan.annotatedPkgs[s.pkgPath] {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func applyASTSeeds(sel *Selection, opts Options, seeds []astSeed) {
+	features := map[string]*featureAcc{}
+	for _, s := range seeds {
+		t := Trace{Func: s.funcName, Reason: s.reason}
+		if len(s.features) > 0 {
+			t.Paths = append(t.Paths, Path{
+				Features: s.features,
+				Tickets:  s.tickets,
+				Chain:    []string{s.funcName},
+			})
+			recordFeatureHits(sel, features, s.funcName, s.features, s.tickets)
+		} else if opts.FailOpen && s.pkgName != "main" {
+			sel.selectAll(t.Func + " reaches no annotated entry point")
+		}
+		sel.Traces = append(sel.Traces, t)
+	}
+	finalizeFeatures(sel, features)
+}
+
+func allSeedsAnnotated(p *program, seeds []seed) bool {
+	for _, s := range seeds {
+		if len(p.featuresOf(s.fn)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func computeActiveSet(meta *moduleMeta, changedPkgs map[string]bool, algo string) map[string]bool {
+	all := make(map[string]bool, len(meta.pkgs))
+	hasMain := false
+	for _, pm := range meta.pkgs {
+		all[pm.pkgPath] = true
+		if pm.name == "main" {
+			hasMain = true
+		}
+	}
+	if algo != "vta" {
+		return all
+	}
+	rev := meta.revClosure(changedPkgs)
+	if !hasMain {
+		return all
+	}
+	return meta.depClosure(rev)
+}
+
+func computeInitialLoad(meta *moduleMeta, changedPkgs, active map[string]bool, algo string) map[string]bool {
+	if algo != "vta" {
+		return active
+	}
+	loaded := make(map[string]bool, len(changedPkgs)*4)
+	for p := range meta.revClosure(changedPkgs) {
+		if active[p] {
+			loaded[p] = true
+		}
+	}
+	// Predict domain interface packages imported directly by non-main packages
+	// in RevDeps(changedPkgs) so common store->interface->service->grpc layouts
+	// (including shared utility changes reaching multiple stores) finish in a
+	// single packages.Load pass without pulling in mega-shared packages.
+	const maxPredictedRevDeps = 32
+	revChanged := meta.revClosure(changedPkgs)
+	for c := range revChanged {
+		pm := meta.byPath[c]
+		if pm == nil || pm.name == "main" {
+			continue
+		}
+		for _, imp := range pm.imports {
+			impMeta := meta.byPath[imp]
+			if impMeta == nil || !active[imp] || loaded[imp] {
+				continue
+			}
+			if !pkgHasInterface(impMeta) {
+				continue
+			}
+			rev := meta.revClosure(map[string]bool{imp: true})
+			count := 0
+			for r := range rev {
+				if active[r] {
+					count++
+				}
+			}
+			if count <= maxPredictedRevDeps {
+				for r := range rev {
+					if active[r] {
+						loaded[r] = true
+					}
+				}
+			}
+		}
+	}
+	return loaded
+}
+
+func recordFeatureHits(sel *Selection, features map[string]*featureAcc, entryName string, feats, tickets []string) {
+	for _, f := range feats {
+		if f == AllFeatures {
+			sel.selectAll(entryName + " is tagged " + Directive + AllFeatures)
+			continue
+		}
+		acc := features[f]
+		if acc == nil {
+			acc = &featureAcc{tickets: map[string]bool{}, entries: map[string]bool{}}
+			features[f] = acc
+		}
+		acc.entries[entryName] = true
+		for _, tk := range tickets {
+			acc.tickets[tk] = true
+		}
+	}
+}
+
+func finalizeFeatures(sel *Selection, features map[string]*featureAcc) {
 	for f, acc := range features {
 		sel.Features = append(sel.Features, f)
 		sel.Details = append(sel.Details, Feature{Name: f, Tickets: sortedKeys(acc.tickets), EntryPoints: sortedKeys(acc.entries)})
 	}
 	sort.Strings(sel.Features)
 	sort.Slice(sel.Details, func(i, j int) bool { return sel.Details[i].Name < sel.Details[j].Name })
-	return nil
 }
 
 type featureAcc struct {

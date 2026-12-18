@@ -1,8 +1,6 @@
 package featuretag
 
 import (
-	"fmt"
-	"go/types"
 	"path"
 	"sort"
 	"strings"
@@ -32,7 +30,7 @@ func Lint(opts Options) (*LintReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := load(dir, opts.Patterns)
+	meta, err := loadMeta(dir, opts.Patterns)
 	if err != nil {
 		return nil, err
 	}
@@ -40,32 +38,14 @@ func Lint(opts Options) (*LintReport, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	report := &LintReport{Problems: p.validate(known)}
-	for _, d := range p.funcs {
-		if d.ast.Recv == nil || !d.ast.Name.IsExported() || !receiverExported(d) {
-			continue
-		}
-		if !matchAnyPkg(opts.EntryPkgs, p.relPkg(d.pkg.PkgPath)) {
-			continue
-		}
-		report.EntryPoints++
-		switch {
-		case len(d.features) == 0:
-			report.Problems = append(report.Problems, Problem{
-				Pos:     p.pos(d.ast.Pos()),
-				Message: fmt.Sprintf("%s has no %s annotation", p.name(d.fn), Directive),
-			})
-		case opts.RequireTicket && len(d.tickets) == 0:
-			report.Problems = append(report.Problems, Problem{
-				Pos: p.pos(d.featPos),
-				Message: fmt.Sprintf("%s has no Jira ticket: add one after the tags, e.g. %s%s // PAY-123",
-					p.name(d.fn), Directive, strings.Join(d.features, ",")),
-			})
-		}
+	scan, err := meta.scanModule(known, opts.EntryPkgs, opts.RequireTicket)
+	if err != nil {
+		return nil, err
 	}
-	sortProblems(report.Problems)
-	return report, nil
+	return &LintReport{
+		EntryPoints: scan.entryPoints,
+		Problems:    scan.problems,
+	}, nil
 }
 
 // matchPkg reports whether rel, a package path relative to the module ("."
@@ -101,15 +81,6 @@ func matchAnyPkg(patterns []string, rel string) bool {
 		}
 	}
 	return false
-}
-
-func receiverExported(d *decl) bool {
-	t := d.fn.Signature.Recv().Type()
-	if ptr, ok := t.(*types.Pointer); ok {
-		t = ptr.Elem()
-	}
-	named, ok := t.(*types.Named)
-	return ok && named.Obj().Exported()
 }
 
 func sortProblems(ps []Problem) {
