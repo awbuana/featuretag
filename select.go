@@ -31,16 +31,16 @@ type Selection struct {
 
 // Trace records how one changed function maps to features.
 type Trace struct {
-	Func   string // the changed function, e.g. (*store/pg.DB).GetUser
-	Reason string // e.g. "changed at store/pg/user.go:14"
-	Paths  []Path // one per annotated entry point it reaches
+	Func   string `json:"func"`   // the changed function, e.g. (*store/pg.DB).GetUser
+	Reason string `json:"reason"` // e.g. "changed at store/pg/user.go:14"
+	Paths  []Path `json:"paths"`  // one per annotated entry point it reaches
 }
 
 // Path is a call chain from an annotated entry point down to a changed function.
 type Path struct {
-	Features []string
-	Tickets  []string // Jira keys on the entry point's annotation
-	Chain    []string // entry point first, changed function last
+	Features []string `json:"features"`
+	Tickets  []string `json:"tickets,omitempty"` // Jira keys on the entry point's annotation
+	Chain    []string `json:"chain"`             // entry point first, changed function last
 }
 
 // Feature is one affected feature and what leads to it.
