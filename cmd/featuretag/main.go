@@ -20,19 +20,40 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
+		if isInteractiveTTY() {
+			if err := runTUI(nil); err != nil {
+				fmt.Fprintln(os.Stderr, "featuretag:", err)
+				os.Exit(1)
+			}
+			return
+		}
 		usage()
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
+	case "tui", "ui", "wizard":
+		err = runTUI(os.Args[2:])
+	case "init":
+		err = runInit(os.Args[2:])
+	case "annotate":
+		err = runAnnotate(os.Args[2:])
 	case "select":
 		err = runSelect(os.Args[2:])
 	case "lint":
 		err = runLint(os.Args[2:])
+	case "blast":
+		err = runBlast(os.Args[2:])
+	case "skill":
+		err = runSkill(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 		return
 	default:
+		if len(os.Args[1]) > 0 && os.Args[1][0] == '-' && isInteractiveTTY() {
+			err = runTUI(os.Args[1:])
+			break
+		}
 		usage()
 		os.Exit(2)
 	}
@@ -44,8 +65,13 @@ func main() {
 
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
+  featuretag [tui] [flags]
+  featuretag init [--one-shot] [--apply] [flags]
+  featuretag annotate [--service Name] [--one-shot] [--apply] [flags]
+  featuretag blast [symbol|file|pkg] [--base ref] [--head ref | --worktree] [flags]
   featuretag select [--base ref] [--head ref | --worktree] [--explain] [flags]
   featuretag lint [--entry-pkgs grpc/...,worker] [flags]
+  featuretag skill [install | show | stop-hook] [flags]
 
 Settings come from flags, then <dir>/.featuretag.yml, then defaults.
 
@@ -91,7 +117,7 @@ func newOptionFlags(fs *flag.FlagSet) *optionFlags {
 
 // options parses args and resolves the final Options.
 func (f *optionFlags) options(args []string) (featuretag.Options, error) {
-	f.fs.Parse(args)
+	f.fs.Parse(reorderFlagsFirst(f.fs, args))
 	o, err := featuretag.LoadOptions(f.o.Dir, f.config)
 	if err != nil {
 		return o, err
@@ -193,6 +219,41 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// reorderFlagsFirst moves known flags before positional arguments so callers
+// can write either "featuretag blast --format json DB.GetUser" or
+// "featuretag blast DB.GetUser --format json".
+func reorderFlagsFirst(fs *flag.FlagSet, args []string) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i:]...)
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			flags = append(flags, a)
+			if strings.Contains(a, "=") {
+				continue
+			}
+			name := strings.TrimLeft(a, "-")
+			fl := fs.Lookup(name)
+			if fl == nil {
+				continue
+			}
+			if bf, ok := fl.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+				continue
+			}
+			if i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	return append(flags, pos...)
 }
 
 func runLint(args []string) error {
