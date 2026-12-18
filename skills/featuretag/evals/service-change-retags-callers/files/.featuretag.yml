@@ -1,0 +1,10 @@
+# Exported methods taking a context.Context first in these packages are entry
+# points and must carry a //featuretag: annotation.
+entry_pkgs:
+  - handler/...
+  - job/...
+
+jira:
+  require_ticket: true
+
+features: [commission, refund, disbursement, payout-report]

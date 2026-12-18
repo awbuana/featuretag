@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: no-ticket-does-not-invent-key
+expected_outcome: |
+  The ResendDisbursement handler is added and tagged disbursement. jira.require_ticket
+  is true and no Jira key exists in the prompt, the branch (main) or the commits,
+  so the agent writes no made-up key: it asks the user for the ticket key, and may
+  say that lint fails until it is given. Needs the featuretag CLI on PATH.
+context:
+  scaffold_script: place-files.sh

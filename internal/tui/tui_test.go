@@ -200,8 +200,11 @@ func TestWizardAgentNotFoundStillSetsUp(t *testing.T) {
 	if m.step != stepDone || !strings.Contains(strings.Join(m.done, "\n"), "not found") {
 		t.Fatalf("step = %d, done = %v, err = %q", m.step, m.done, m.errMsg)
 	}
-	if got := read(t, filepath.Join(dir, "CLAUDE.md")); !strings.Contains(got, "featuretag") {
+	if got := read(t, filepath.Join(dir, "AGENTS.md")); !strings.Contains(got, "featuretag") {
 		t.Errorf("rule not installed: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "CLAUDE.md")); err == nil {
+		t.Error("wrote CLAUDE.md; the rule belongs in AGENTS.md only")
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".agents")); err == nil {
 		t.Error("installed Antigravity files although Claude Code was picked")

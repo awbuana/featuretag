@@ -63,8 +63,8 @@ func TestSkillInstallAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(claudeBytes), ruleMarkerStart) != 1 || !strings.Contains(string(claudeBytes), "# Existing Project") {
-		t.Errorf("CLAUDE.md not idempotently updated:\n%s", string(claudeBytes))
+	if strings.Contains(string(claudeBytes), ruleMarkerStart) {
+		t.Errorf("CLAUDE.md must not be edited:\n%s", string(claudeBytes))
 	}
 
 	claudeSettings, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json"))

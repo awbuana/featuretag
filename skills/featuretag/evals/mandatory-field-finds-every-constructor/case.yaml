@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: mandatory-field-finds-every-constructor
+expected_outcome: |
+  Adding the field compiles without touching callers, but three places build
+  store.Refund without it: RefundService.Create in service/refund.go,
+  PayoutHandler.CreateBulkRefund in handler/payout.go and AutoRefundJob.Run in
+  job/autorefund.go. Every one of them sets Reason (from the request for the
+  handlers, a fixed reason such as order expired for the job), so no caller
+  starts failing at run time. featuretag lint exits 0 and the code builds.
+context:
+  scaffold_script: place-files.sh
