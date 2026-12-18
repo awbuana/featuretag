@@ -397,15 +397,20 @@ func TestLintTypeAliasReceiver(t *testing.T) {
 	dir := writeTempModule(t, map[string]string{
 		"go.mod": "module alias\n\ngo 1.26.0\n",
 		"grpc/g.go": `package grpc
+import "context"
 type internalSrv struct{}
 type ExportedAlias = internalSrv
 type RealExported struct{}
 
-// Method on alias to unexported struct: not an exported receiver.
-func (ExportedAlias) Hidden() {}
+// Unexported receiver types count, as gRPC server types often are.
+//featuretag:billing // BILL-2
+func (ExportedAlias) Hidden(context.Context) {}
+
+// No context.Context first: a helper, not an entry point.
+func (ExportedAlias) Helper(string) {}
 
 //featuretag:billing // BILL-1
-func (*RealExported) Visible() {}
+func (*RealExported) Visible(context.Context) {}
 `,
 	})
 	o := DefaultOptions()
@@ -416,8 +421,8 @@ func (*RealExported) Visible() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.EntryPoints != 1 || len(rep.Problems) != 0 {
-		t.Fatalf("got %d entry points, problems %v; want 1, none", rep.EntryPoints, rep.Problems)
+	if rep.EntryPoints != 2 || len(rep.Problems) != 0 {
+		t.Fatalf("got %d entry points, problems %v; want 2, none", rep.EntryPoints, rep.Problems)
 	}
 }
 

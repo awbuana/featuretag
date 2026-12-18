@@ -20,8 +20,9 @@ type LintReport struct {
 	Problems    []Problem
 }
 
-// Lint reports malformed annotations, tags missing from the features file,
-// and exported methods in opts.EntryPkgs with no annotation. Without this
+// Lint reports malformed annotations, tags missing from the configured features,
+// and handlers (exported methods taking a context.Context first) in
+// opts.EntryPkgs with no annotation. Without this
 // check, a new RPC or consumer that nobody annotated would never trigger its
 // tests. With opts.RequireTicket, those entry points must also name a Jira
 // ticket.
@@ -34,10 +35,7 @@ func Lint(opts Options) (*LintReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	known, err := opts.knownFeatures(dir)
-	if err != nil {
-		return nil, err
-	}
+	known := opts.knownFeatures()
 	scan, err := meta.scanModule(known, opts.EntryPkgs, opts.RequireTicket)
 	if err != nil {
 		return nil, err
@@ -82,6 +80,10 @@ func matchAnyPkg(patterns []string, rel string) bool {
 	}
 	return false
 }
+
+// MatchPkg reports whether rel, a package directory relative to the module,
+// matches an entry_pkgs pattern.
+func MatchPkg(pattern, rel string) bool { return matchPkg(pattern, rel) }
 
 func sortProblems(ps []Problem) {
 	sort.Slice(ps, func(i, j int) bool { return ps[i].String() < ps[j].String() })

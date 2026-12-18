@@ -203,18 +203,18 @@ func TestLintRequireTicket(t *testing.T) {
 	files := map[string]string{
 		"go.mod": "module tmp\n\ngo 1.20\n",
 		"grpc/s.go": `package grpc
-
+import "context"
 type S struct{}
 
 // A is an entry point without a ticket.
 //
 //featuretag:billing
-func (S) A() {}
+func (S) A(context.Context) {}
 
 // B is an entry point with a ticket.
 //
 //featuretag:billing // BILL-1
-func (S) B() {}
+func (S) B(context.Context) {}
 `,
 	}
 	for name, body := range files {

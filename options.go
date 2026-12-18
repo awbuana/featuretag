@@ -1,26 +1,25 @@
 package featuretag
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 )
 
 // Options configures [Select] and [Lint]. Start from [DefaultOptions].
 type Options struct {
-	// Dir is the Go module to analyze. FeaturesFile and the AllOn, Ignore
+	// Dir is the Go module to analyze. The AllOn, Ignore
 	// and EntryPkgs paths are relative to it.
 	Dir string
 
 	// Patterns are the packages to load, as for "go list".
 	Patterns []string
 
-	// FeaturesFile, relative to Dir, lists the allowed feature tags, one per
-	// line ("#" starts a comment); directives naming any other tag are then
-	// errors. Empty (the default) allows every tag. A file that is named but
-	// missing is an error, so a wrong path cannot silently turn the check off.
-	FeaturesFile string
+	// Features are the allowed feature tags; directives naming any other tag
+	// are then errors. Empty (the default) allows every tag.
+	Features []string
+
+	// Agent is the coding agent that annotates this repository, "agy" or
+	// "claude". Only the CLI and TUI read it.
+	Agent string
 
 	// Algo is the call graph algorithm. "vta" follows which concrete types
 	// flow into each interface value. "cha" links an interface call to every
@@ -40,8 +39,8 @@ type Options struct {
 	// than nothing.
 	FailOpen bool
 
-	// EntryPkgs are the packages whose exported methods must carry a
-	// directive; Lint checks them. Paths are relative to the module path:
+	// EntryPkgs are the packages whose handlers (exported methods taking a
+	// context.Context first) must carry a directive; Lint checks them. Paths are relative to the module path:
 	// "grpc" (exactly), "grpc/..." (grpc and below), globs per segment such
 	// as "internal/*/handler", or "..." for every package.
 	EntryPkgs []string
@@ -72,19 +71,13 @@ func (o Options) absDir() (string, error) {
 	return realPath(dir), nil
 }
 
-func (o Options) knownFeatures(dir string) (map[string]bool, error) {
-	if o.FeaturesFile == "" {
-		return nil, nil
-	}
-	data, err := os.ReadFile(filepath.Join(dir, o.FeaturesFile))
-	if err != nil {
-		return nil, fmt.Errorf("features file: %w", err)
+func (o Options) knownFeatures() map[string]bool {
+	if len(o.Features) == 0 {
+		return nil
 	}
 	known := map[string]bool{}
-	for _, line := range strings.Split(string(data), "\n") {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-			known[line] = true
-		}
+	for _, f := range o.Features {
+		known[f] = true
 	}
-	return known, nil
+	return known
 }

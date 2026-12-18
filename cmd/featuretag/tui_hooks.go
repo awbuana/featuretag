@@ -19,51 +19,26 @@ func isInteractiveTTY() bool {
 	return true
 }
 
-var launchDashboardTUI = func(opts featuretag.Options, agentPref, modelName string) error {
-	// Default to Init tab if .featuretag.yml doesn't exist yet, else Annotate tab.
-	tab := tui.TabAnnotate
-	if _, err := os.Stat(opts.Dir + "/" + featuretag.ConfigFile); err != nil {
-		tab = tui.TabInit
-	}
-	return tui.Run(tui.Config{
-		Opts:       opts,
-		InitialTab: tab,
-		AgentPref:  agentPref,
-		Model:      modelName,
-	})
+// launchWizardTUI onboards an unconfigured repository, and otherwise goes
+// straight to labeling new handlers.
+var launchWizardTUI = func(opts featuretag.Options, config, agentPref, modelName string) error {
+	return tui.Run(tui.Config{Opts: opts, ConfigFile: config, AgentPref: agentPref, Model: modelName})
 }
 
-var launchInitTUI = func(opts featuretag.Options, agentPref, modelName string, oneShot bool) error {
-	return tui.Run(tui.Config{
-		Opts:       opts,
-		InitialTab: tui.TabInit,
-		AgentPref:  agentPref,
-		Model:      modelName,
-		OneShot:    oneShot,
-	})
+// launchInitTUI always runs the full onboarding wizard.
+var launchInitTUI = func(opts featuretag.Options, config, agentPref, modelName string) error {
+	return tui.Run(tui.Config{Opts: opts, ConfigFile: config, AgentPref: agentPref, Model: modelName, Setup: true})
 }
 
-var launchAnnotateTUI = func(opts featuretag.Options, agentPref, modelName string, svcs, pkgs []string, retag, oneShot bool, ticketHint string) error {
+var launchAnnotateTUI = func(opts featuretag.Options, config, agentPref, modelName string, svcs, pkgs []string, retag bool, ticketHint string) error {
 	return tui.Run(tui.Config{
 		Opts:          opts,
-		InitialTab:    tui.TabAnnotate,
+		ConfigFile:    config,
 		AgentPref:     agentPref,
 		Model:         modelName,
 		FilterSvcs:    svcs,
 		FilterPkgs:    pkgs,
 		IncludeTagged: retag,
-		OneShot:       oneShot,
 		TicketHint:    ticketHint,
-	})
-}
-
-var launchBlastTUI = func(opts featuretag.Options, target, base, head string, worktree bool) error {
-	return tui.Run(tui.Config{
-		Opts:          opts,
-		InitialTab:    tui.TabBlast,
-		BlastTarget:   target,
-		BlastBase:     base,
-		BlastHead:     head,
-		BlastWorktree: worktree,
 	})
 }

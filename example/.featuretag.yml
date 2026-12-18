@@ -1,7 +1,7 @@
 # featuretag settings for this module. Command-line flags override them.
 
-# Exported methods in these packages are entry points and must carry a
-# //featuretag: annotation. Relative to the module path:
+# In these packages, exported methods taking a context.Context first are entry
+# points and must carry a //featuretag: annotation. Relative to the module path:
 #   grpc               exactly grpc
 #   grpc/...           grpc and every package below it
 #   internal/*/handler a glob, matched per path segment
@@ -22,7 +22,7 @@ all_on:
 
 # Only these tags are allowed; a typo such as "paymnet" fails lint and select.
 # Leave it out to allow any tag.
-features_file: features.txt
+features: [user, billing, payment, notification]
 
 # algo: vta                     # or cha
 # fail_open: true

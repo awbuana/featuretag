@@ -75,12 +75,11 @@ The syntax follows golangci-lint's `//nolint:errcheck,gosec`:
   point.
 - **`//featuretag:all`** is built in and optional. Use it on shared code whose real blast radius is
   wider than its call graph, such as a transaction helper or connection settings. Any change that
-  reaches it selects every suite. It is always allowed, even when `features_file` is set.
+  reaches it selects every suite. It is always allowed, even with a `features` list.
 - **Malformed annotations are errors.** Invalid directives contribute no tags or tickets and fail
   both `lint` and `select`, so a typo can't quietly drop an entry point.
-- **Any valid tag works by default.** To catch typos, list the allowed tags in a file (one tag per
-  line; blank lines and `#` comments are ignored) and set `features_file`. Then any other tag is an
-  error.
+- **Any valid tag works by default.** To catch typos, list the allowed tags under `features:` in
+  `.featuretag.yml`. Then any other tag is an error.
 
 #### Accepted vs. rejected examples
 
@@ -103,7 +102,7 @@ The syntax follows golangci-lint's `//nolint:errcheck,gosec`:
 ## CLI
 
 ```bash
-# Open the interactive TUI (Setup / Init, Service Annotator, Blast-Radius Explorer)
+# Set up and label interactively (see "The setup wizard")
 featuretag --dir ./backend
 
 # Features touched by this branch (stdout: "billing,payment", "all" or empty)
@@ -146,30 +145,24 @@ featuretag lint --dir ./backend
 }
 ```
 
-## TUI Wizard & Agentic Annotation (`agy` / `claude`)
+## The setup wizard
 
-Don't want to tag dozens of controllers by hand or guess a change's blast radius? Run `featuretag` (or
-`featuretag tui`, `featuretag init`, `featuretag annotate`, `featuretag blast --tui`) in a terminal:
+Run `featuretag` in a terminal inside your module:
 
-1. **Service & Handler Selector (`1 Annotate`).** Groups candidate entry points by
-   `Package -> Service Struct -> Methods` (e.g., `grpc.BillingServer`, `worker.InvoicePaidConsumer`).
-   - Filter with `/`, toggle individual services or methods with `Space`, press `a` to **Select All** or
-     `u` to **Unselect All**, and press `t` to include already-annotated handlers.
-   - Switch between **Guided (2-Step: approve feature catalog first, then classify)** and **One-Shot
-     (single AI pass)** with `m`.
-2. **Read-only AI + Deterministic Go Patcher.** `featuretag` auto-detects `agy` (Antigravity CLI) or
-   `claude` (Claude Code) on `PATH` (overridable via `--agent agy|claude|none`), feeds pre-computed SSA
-   downstream call dossiers in read-only `--json-schema` mode, mines real Jira keys from Git branch/line
-   history (never AI-invented), previews minimal AST doc-comment diffs, and lets you press `d` for a
-   deeper tool-assisted pass on ambiguous handlers before writing files. When no AI CLI is installed,
-   the TUI still runs in offline `static-only` mode.
-3. **Blast-Radius Explorer (`2 Blast Radius`).** Inspect either your Git diff or any symbol/package
-   (`/` fuzzy search). Highlights reached features, **unannotated root callers** (press `a` to jump
-   straight to annotating them), and high-fanout helpers (press `A` to tag with `//featuretag:all`).
+1. **Coding agent.** Pick Claude Code or Antigravity (`agy`). It labels your handlers, and only its files are installed.
+2. **Folders.** Type patterns such as `handler/*/*`. The screen shows which folders match and how many handlers each holds.
+3. **Install.** The agent's skill and rule are ticked. A required Jira ticket, `AGENTS.md` and lint hooks are opt-in.
+4. **Services.** All are ticked. `a` selects all, `u` clears, `Space` picks one.
+5. **Names.** Approve the proposed feature names; `+` adds one.
+6. **Review.** Check each label and its diff (`e` edits, `d` takes a deeper look), then press `Enter` to apply.
+
+If the agent isn't installed, the wizard still writes the settings and files, and labels nothing.
+
+Running `featuretag` again goes straight to handlers that have no label yet. `featuretag init` repeats the full wizard.
 
 ## Coding Agent Skills (`SKILL.md` & `AGENTS.md`)
 
-Keep annotations and `features.txt` updated automatically while your coding agent writes new handlers,
+Keep annotations and the `features` list updated automatically while your coding agent writes new handlers,
 adjusts mandatory RPC/DTO fields shared across processes, or modifies `store` / `service` layers:
 
 ```bash
@@ -197,7 +190,8 @@ Put a `.featuretag.yml` in the module root. Command-line flags override it, and 
 leaves out keeps its default.
 
 ```yaml
-# Exported methods in these packages are entry points and must carry //featuretag:.
+# In these packages, every handler must carry //featuretag:. A handler is an
+# exported method whose first argument is context.Context.
 entry_pkgs:
   - grpc/...            # grpc and every package below it
   - worker              # exactly worker
@@ -210,8 +204,11 @@ jira:
 # Changed paths that select every feature.
 all_on: [go.mod, go.sum, store/pg/migrations/]
 
-# Only these tags are allowed (one per line). Leave it out to allow any tag.
-features_file: features.txt
+# Only these tags are allowed. Leave it out to allow any tag.
+features: [billing, user]
+
+# Coding agent the wizard labels with: claude or agy.
+agent: claude
 
 # ignore: [docs/]
 # algo: vta              # or cha
@@ -235,7 +232,7 @@ another file. In Go, `featuretag.LoadOptions(dir, "")` gives you the same merged
 |---|---|---|
 | `--dir` | `.` | Go module to analyze. The flags below take paths relative to it. |
 | `--config` | `.featuretag.yml` | Config file in `--dir`. If it's missing, the defaults apply. |
-| `--entry-pkgs` | | Packages whose exported methods must be annotated (`lint`). |
+| `--entry-pkgs` | | Packages whose handlers must be annotated (`lint`). |
 | `--require-ticket` | `false` | `lint`: entry points in `--entry-pkgs` must name a Jira ticket. |
 | `--format` | `text` | `select` output: `text`, or `json` with entry points and tickets per feature. |
 | `--base` / `--head` | `origin/main` / `HEAD` | Compare `base...head`, from the merge base. |
@@ -243,7 +240,6 @@ another file. In Go, `featuretag.LoadOptions(dir, "")` gives you the same merged
 | `--ignore` | | Changed paths that select nothing. |
 | `--algo` | `vta` | `vta` follows which types flow into each interface. `cha` links every implementation: more edges, never fewer. |
 | `--fail-open` | `true` | Select `all` when a changed function reaches no annotated entry point. |
-| `--features` | | File of allowed tags. If it's unset, any tag is allowed. |
 
 ## Library
 
@@ -302,7 +298,7 @@ The walk selects every feature (`all`) in these cases:
 
 Detailed step-by-step operational guides live under [`docs/`](docs/README.md):
 
-- **[Day-0 Repository Setup & Bulk Annotation](docs/how-to-day0-setup.md)** — Interactive TUI wizard, service-by-service incremental rollout (`--service`), headless `--one-shot --apply`, and `FEATURETAG_FEATURES` test gating.
+- **[Day-0 Repository Setup & Bulk Annotation](docs/how-to-day0-setup.md)** — Setup wizard, service-by-service incremental rollout (`--service`), headless `--one-shot --apply`, and `FEATURETAG_FEATURES` test gating.
 - **[Inspect Blast Radius & Mandatory Field Changes](docs/how-to-blast-radius.md)** — Querying branch/worktree diffs, functions, and struct fields (`featuretag blast "CreateInvoiceRequest.TaxID"`) shared across processes, plus acting on unannotated callers and high-fanout helpers.
 - **[Automate Annotations with Coding Agents](docs/how-to-coding-agents.md)** — Installing `SKILL.md`, permission-gated `AGENTS.md` updates, and `Stop` / `pre-commit` lint hooks for `agy` and Claude Code.
 - **[CI Selective Testing & Jira Traceability](docs/how-to-ci-and-jira.md)** — GitHub Actions workflow, PR blast-radius & `all_reasons` summaries, Jira enforcement, and troubleshooting.

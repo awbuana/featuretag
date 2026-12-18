@@ -1,10 +1,12 @@
 package featuretag
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,7 +45,9 @@ type ConfigInit struct {
 	EntryPkgs     []string
 	RequireTicket bool
 	AllOn         []string
-	FeaturesFile  string
+	Features      []string
+	Agent         string
+	Patterns      []string
 	Ignore        []string
 	Algo          string
 	FailOpen      *bool
@@ -615,81 +619,84 @@ func diffLines(a, b []string) []diffOp {
 	return ops
 }
 
-// UpdateFeaturesFile ensures tags (excluding "all") exist in relFile (relative
-// to dir), creating the file if missing and preserving existing comments/order.
-// Returns the newly added tags.
-func UpdateFeaturesFile(dir, relFile string, tags []string) ([]string, error) {
-	if strings.TrimSpace(relFile) == "" {
-		return nil, fmt.Errorf("empty features file path")
-	}
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
+// SetConfig sets one key of an existing configuration file, keeping the rest of
+// the file and its comments.
+func SetConfig(dir, relFile, key string, value any) error {
+	if relFile == "" {
+		relFile = ConfigFile
 	}
 	target := relFile
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(absDir, relFile)
+		target = filepath.Join(dir, relFile)
 	}
-
-	existingSet := map[string]bool{}
-	var existingContent string
-	if data, readErr := os.ReadFile(target); readErr == nil {
-		existingContent = string(data)
-		for _, line := range strings.Split(existingContent, "\n") {
-			if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "#") {
-				existingSet[t] = true
-			}
+	data, err := os.ReadFile(target)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("%s: %w", relFile, err)
+	}
+	if len(doc.Content) == 0 {
+		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
+	}
+	root := doc.Content[0]
+	var val yaml.Node
+	if err := val.Encode(value); err != nil {
+		return err
+	}
+	if val.Kind == yaml.SequenceNode {
+		val.Style = yaml.FlowStyle
+	}
+	found := false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == key {
+			val.HeadComment, val.LineComment = root.Content[i+1].HeadComment, root.Content[i+1].LineComment
+			root.Content[i+1] = &val
+			found = true
 		}
-	} else if !os.IsNotExist(readErr) {
-		return nil, readErr
 	}
+	if !found {
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, &val)
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return err
+	}
+	return os.WriteFile(target, out.Bytes(), 0o644)
+}
 
+// AddFeatures merges tags (ignoring "all") into the features list of the
+// configuration file and returns the newly added ones.
+func AddFeatures(dir, relFile string, tags []string) ([]string, error) {
+	o, err := LoadOptions(dir, relFile)
+	if err != nil {
+		return nil, err
+	}
+	have := o.knownFeatures()
+	list := append([]string(nil), o.Features...)
 	var added []string
-	for _, raw := range tags {
-		t := strings.TrimSpace(raw)
-		if t == "" || t == AllFeatures {
+	for _, t := range tags {
+		t = strings.TrimSpace(t)
+		if t == "" || t == AllFeatures || have[t] {
 			continue
 		}
 		if !tagRE.MatchString(t) {
 			return nil, fmt.Errorf("invalid feature tag %q", t)
 		}
-		if !existingSet[t] {
-			existingSet[t] = true
-			added = append(added, t)
+		if have == nil {
+			have = map[string]bool{}
 		}
-	}
-
-	if existingContent == "" && len(added) == 0 {
-		// Still create an empty commented features file if requested during init.
-		header := "# Allowed feature tags (enabled by features_file in .featuretag.yml).\n# \"all\" is built in: it selects every feature.\n"
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return nil, err
-		}
-		return nil, os.WriteFile(target, []byte(header), 0o644)
+		have[t] = true
+		list = append(list, t)
+		added = append(added, t)
 	}
 	if len(added) == 0 {
 		return nil, nil
 	}
-
-	var b strings.Builder
-	if existingContent == "" {
-		b.WriteString("# Allowed feature tags (enabled by features_file in .featuretag.yml).\n")
-		b.WriteString("# \"all\" is built in: it selects every feature.\n")
-	} else {
-		b.WriteString(existingContent)
-		if !strings.HasSuffix(existingContent, "\n") {
-			b.WriteByte('\n')
-		}
-	}
-	for _, t := range added {
-		b.WriteString(t)
-		b.WriteByte('\n')
-	}
-
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return nil, err
-	}
-	return added, os.WriteFile(target, []byte(b.String()), 0o644)
+	return added, SetConfig(dir, relFile, "features", list)
 }
 
 // WriteConfigFile writes a clean, commented .featuretag.yml in dir and verifies
@@ -711,7 +718,7 @@ func WriteConfigFile(dir, relFile string, cfg ConfigInit) error {
 	b.WriteString("# featuretag configuration (command-line flags override these settings).\n\n")
 
 	if len(cfg.EntryPkgs) > 0 {
-		b.WriteString("# Exported methods in these packages are entry points and must carry //featuretag:.\n")
+		b.WriteString("# Exported methods taking a context.Context first, in these packages, must carry //featuretag:.\n")
 		b.WriteString("entry_pkgs:\n")
 		for _, p := range cfg.EntryPkgs {
 			fmt.Fprintf(&b, "  - %s\n", yamlQuoteIfNeeded(p))
@@ -733,9 +740,21 @@ func WriteConfigFile(dir, relFile string, cfg ConfigInit) error {
 	}
 	b.WriteByte('\n')
 
-	if cfg.FeaturesFile != "" {
-		b.WriteString("# Allowed feature tags (one per line). Leave out to allow any tag.\n")
-		fmt.Fprintf(&b, "features_file: %s\n", yamlQuoteIfNeeded(cfg.FeaturesFile))
+	if len(cfg.Features) > 0 {
+		b.WriteString("# Allowed feature tags. Remove the list to allow any tag.\n")
+		b.WriteString("features:\n")
+		for _, f := range cfg.Features {
+			fmt.Fprintf(&b, "  - %s\n", f)
+		}
+	}
+	if cfg.Agent != "" {
+		fmt.Fprintf(&b, "\n# Coding agent that annotates this repository.\nagent: %s\n", cfg.Agent)
+	}
+	if len(cfg.Patterns) > 0 && !(len(cfg.Patterns) == 1 && cfg.Patterns[0] == "./...") {
+		b.WriteString("\npatterns:\n")
+		for _, p := range cfg.Patterns {
+			fmt.Fprintf(&b, "  - %s\n", yamlQuoteIfNeeded(p))
+		}
 	}
 	if len(cfg.Ignore) > 0 {
 		b.WriteString("\nignore:\n")

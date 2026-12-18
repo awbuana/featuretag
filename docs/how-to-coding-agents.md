@@ -40,7 +40,7 @@ While `SKILL.md` loads on demand through progressive disclosure, an always-on ru
   ```text
   Allow featuretag to add annotation & RPC field blast-radius guidelines to AGENTS.md? [y/N]:
   ```
-- **TUI (`3 Setup / Init` tab):** Check **`Allow editing AGENTS.md`**.
+- **Setup wizard:** on the install step, tick **Add the reminder to AGENTS.md**.
 - **Non-interactive CLI / scripts:** Pass `--agents-md` explicitly to opt in, or `--no-agents-md` to skip without prompting:
   ```bash
   featuretag skill install --dir ./backend --agents-md --with-rule

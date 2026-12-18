@@ -13,5 +13,5 @@ func runTUI(args []string) error {
 	if err != nil {
 		return err
 	}
-	return launchDashboardTUI(o, *agentPref, *modelFlag)
+	return launchWizardTUI(o, f.config, *agentPref, *modelFlag)
 }

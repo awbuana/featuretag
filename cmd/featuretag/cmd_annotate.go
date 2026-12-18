@@ -37,7 +37,7 @@ func runAnnotate(args []string) error {
 	agentPref := fs.String("agent", "auto", "AI CLI backend: auto, agy, claude, or none")
 	modelFlag := fs.String("model", "", "optional model override for agy or claude")
 	oneShot := fs.Bool("one-shot", false, "classify in a single pass (headless when paired with --apply or non-TTY)")
-	apply := fs.Bool("apply", false, "deterministically write proposed //featuretag: comments and features_file updates")
+	apply := fs.Bool("apply", false, "deterministically write proposed //featuretag: comments and features updates")
 	base := fs.String("base", "origin/main", "git base ref for mining branch/commit Jira keys")
 	format := fs.String("format", "text", `output: "text" or "json"`)
 	openTUI := fs.Bool("tui", false, "force opening the interactive TUI")
@@ -50,7 +50,7 @@ func runAnnotate(args []string) error {
 
 	// Launch interactive TUI unless headless flags (--apply, --format json, or non-TTY --one-shot) were requested.
 	if *openTUI || (!*apply && *format == "text" && !*oneShot && isInteractiveTTY()) {
-		return launchAnnotateTUI(o, *agentPref, *modelFlag, services, filterPkgs, *retag, *oneShot, *ticketFlag)
+		return launchAnnotateTUI(o, f.config, *agentPref, *modelFlag, services, filterPkgs, *retag, *ticketFlag)
 	}
 
 	disc, err := featuretag.Discover(o)
@@ -93,7 +93,7 @@ func runAnnotate(args []string) error {
 		return nil
 	}
 
-	runner, err := agent.NewRunner(o.Dir, *agentPref)
+	runner, err := agent.NewRunner(o.Dir, agentChoice(*agentPref, o.Agent))
 	if err != nil {
 		return err
 	}
@@ -125,8 +125,8 @@ func runAnnotate(args []string) error {
 	var addedFeatures []string
 
 	if *apply {
-		if o.FeaturesFile != "" && len(allTags) > 0 {
-			addedFeatures, err = featuretag.UpdateFeaturesFile(o.Dir, o.FeaturesFile, allTags)
+		if len(o.Features) > 0 && len(allTags) > 0 {
+			addedFeatures, err = featuretag.AddFeatures(o.Dir, f.config, allTags)
 			if err != nil {
 				return err
 			}
@@ -164,7 +164,7 @@ func runAnnotate(args []string) error {
 		if *apply {
 			fmt.Fprintf(os.Stderr, "featuretag: annotated %d method(s) across %d file(s)\n", len(patches), len(previews))
 			if len(addedFeatures) > 0 {
-				fmt.Fprintf(os.Stderr, "featuretag: added %v to %s\n", addedFeatures, o.FeaturesFile)
+				fmt.Fprintf(os.Stderr, "featuretag: added %v to features in %s\n", addedFeatures, featuretag.ConfigFile)
 			}
 		} else {
 			fmt.Fprintf(os.Stderr, "featuretag: dry-run preview for %d method(s) (re-run with --apply to write files)\n", len(patches))

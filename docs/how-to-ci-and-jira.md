@@ -117,7 +117,7 @@ jira:
 | `write //featuretag: without a space after //` | Wrote `// featuretag:billing` with a space or tab after `//` | Remove the space: `//featuretag:billing` (makes it a proper Go directive) |
 | `tags are comma-separated without spaces; put an explanation after "//"` | Space between tags (`billing, payment`) or ticket without `//` (`//featuretag:billing PAY-123`) | Write `//featuretag:billing,payment // PAY-123` |
 | `invalid tag "Billing"` | Uppercase letters or leading `-`/`_` | Use lowercase matching `^[a-z0-9][a-z0-9_-]*$` |
-| `unknown feature "paymnet" on ...` | Tag is not listed in `features_file` (`features.txt`) | Fix the typo or add the new feature tag to `features.txt` |
-| `(*grpc.S).Refund has no //featuretag: annotation` | New exported method added in `entry_pkgs` without a directive (or blank line between comment and `func`) | Attach `//featuretag:...` directly in the method's doc comment with no blank line above `func` |
+| `unknown feature "paymnet" on ...` | Tag is not listed under `features:` in `.featuretag.yml` | Fix the typo or add the new feature tag to the list |
+| `(*grpc.S).Refund has no //featuretag: annotation` | New handler added in `entry_pkgs` without a directive (or blank line between comment and `func`) | Attach `//featuretag:...` directly in the method's doc comment with no blank line above `func` |
 | `select` outputs `all` unexpectedly | Check `featuretag select --explain` or `.all_reasons` in `--format json` | Usually a `go.mod`/`.proto` change (`all_on`), a `//featuretag:all` helper, or an unannotated caller triggering `--fail-open` |
 | `--worktree` ignores a brand-new `.go` file | Git excludes untracked files from `git diff` | Run `git add -N <new-file.go>` (intent-to-add) before running `--worktree` |

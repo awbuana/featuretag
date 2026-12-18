@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,45 +10,69 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/awbuana/featuretag"
-	"github.com/awbuana/featuretag/internal/agent"
 )
 
-func sendKey(m *Model, r string) {
-	switch r {
-	case " ":
-		m.Update(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
-	case "enter":
-		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	case "esc":
-		m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	case "tab":
-		m.Update(tea.KeyMsg{Type: tea.KeyTab})
-	case "down":
-		m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	case "up":
-		m.Update(tea.KeyMsg{Type: tea.KeyUp})
-	case "right":
-		m.Update(tea.KeyMsg{Type: tea.KeyRight})
-	default:
-		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(r)})
+var specialKeys = map[string]tea.KeyType{
+	"enter": tea.KeyEnter, "esc": tea.KeyEsc, "down": tea.KeyDown, "up": tea.KeyUp,
+}
+
+// press sends one key and, like the program loop, runs the commands it starts
+// until the wizard is idle again.
+func press(m *Model, key string) {
+	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+	if key == " " {
+		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(key)}
+	} else if t, ok := specialKeys[key]; ok {
+		msg = tea.KeyMsg{Type: t}
+	}
+	_, cmd := m.Update(msg)
+	if m.loading {
+		drain(m, cmd)
 	}
 }
 
-func TestTUISelectAllUnselectAllAndServiceToggle(t *testing.T) {
+func drain(m *Model, cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	switch msg := cmd().(type) {
+	case tea.BatchMsg:
+		for _, c := range msg {
+			if m.loading {
+				drain(m, c)
+			}
+		}
+	case msgDiscovered, msgSaved, msgCatalogReady, msgProgress, msgClassified, msgApplied:
+		_, next := m.Update(msg)
+		if m.loading {
+			drain(m, next)
+		}
+	}
+}
+
+func module(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
-	files := map[string]string{
-		"go.mod": "module tuimod\n\ngo 1.26.0\n",
-		"grpc/billing.go": `package grpc
-type BillingServer struct{}
-func (s *BillingServer) CreateInvoice() {}
-func (s *BillingServer) PayInvoice() {}
+	for rel, body := range map[string]string{
+		"go.mod": "module wizmod\n\ngo 1.26.0\n",
+		"handler/billing/http/server.go": `package http
+
+import "context"
+
+type server struct{}
+
+func (s *server) CreateInvoice(ctx context.Context) error { return nil }
+func (s *server) Helper()                                 {}
 `,
-		"grpc/user.go": `package grpc
+		"handler/user/http/server.go": `package http
+
+import "context"
+
 type UserServer struct{}
-func (s *UserServer) GetUser() {}
+
+func (s *UserServer) Register(ctx context.Context) error { return nil }
 `,
-	}
-	for rel, body := range files {
+	} {
 		p := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -56,139 +81,129 @@ func (s *UserServer) GetUser() {}
 			t.Fatal(err)
 		}
 	}
+	return dir
+}
 
-	opts := featuretag.DefaultOptions()
-	opts.Dir = dir
-	m, err := NewModel(Config{Opts: opts, InitialTab: TabAnnotate, AgentPref: "none"})
+func start(t *testing.T, dir string, cfg Config) *Model {
+	t.Helper()
+	opts, err := featuretag.LoadOptions(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	disc, err := featuretag.Discover(opts)
+	cfg.Opts = opts
+	m, err := NewModel(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Update(msgDiscovered{disc: disc})
+	drain(m, m.Init())
+	return m
+}
 
-	// Initially all 3 unannotated methods are selected.
-	if got := len(m.collectSelectedMethods()); got != 3 {
-		t.Fatalf("initial selected = %d, want 3", got)
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestWizardFirstRunThenNewHandlers(t *testing.T) {
+	dir := module(t)
+	m := start(t, dir, Config{AgentPref: "none"})
+	if m.step != stepFolders {
+		t.Fatalf("step = %d, want folders", m.step)
 	}
 
-	// Press 'u' -> Unselect All!
-	sendKey(m, "u")
-	if got := len(m.collectSelectedMethods()); got != 0 {
-		t.Fatalf("after Unselect All = %d, want 0", got)
+	press(m, "enter") // nothing typed
+	if m.step != stepFolders || m.errMsg == "" {
+		t.Fatalf("empty pattern accepted: step = %d", m.step)
+	}
+	m.folders.SetValue("handler/*/*")
+	if view := m.View(); !strings.Contains(view, "handler/billing/http") {
+		t.Errorf("no live preview:\n%s", view)
+	}
+	press(m, "enter")
+	if m.step != stepInstall {
+		t.Fatalf("step = %d, want install", m.step)
+	}
+	if _, err := os.Stat(filepath.Join(dir, featuretag.ConfigFile)); err == nil {
+		t.Fatal("config written before the install step was confirmed")
+	}
+	press(m, "enter")
+	if m.step != stepServices || len(m.services) != 2 {
+		t.Fatalf("step = %d, services = %d, err = %q", m.step, len(m.services), m.errMsg)
 	}
 
-	// Press Space on first service row (grpc.BillingServer) -> selects only its 2 methods!
-	sendKey(m, " ")
-	if got := len(m.collectSelectedMethods()); got != 2 {
-		t.Fatalf("after toggling BillingServer = %d, want 2", got)
+	press(m, "u")
+	press(m, "enter")
+	if m.step != stepServices || m.errMsg == "" {
+		t.Fatal("accepted an empty selection")
+	}
+	press(m, " ") // billing only
+	press(m, "enter")
+	if m.step != stepNames {
+		t.Fatalf("step = %d, want names, err = %q", m.step, m.errMsg)
+	}
+	press(m, "u")
+	press(m, "+")
+	m.nameInput.SetValue("invoice")
+	press(m, "enter")
+	press(m, "enter")
+	if m.step != stepReview || len(m.review) != 1 {
+		t.Fatalf("step = %d, review = %d, err = %q", m.step, len(m.review), m.errMsg)
+	}
+	press(m, "enter")
+	if m.step != stepDone {
+		t.Fatalf("step = %d, want done, err = %q", m.step, m.errMsg)
 	}
 
-	// Press 'a' -> Select All (3 methods)!
-	sendKey(m, "a")
-	if got := len(m.collectSelectedMethods()); got != 3 {
-		t.Fatalf("after Select All = %d, want 3", got)
+	code := read(t, filepath.Join(dir, "handler/billing/http/server.go"))
+	if !strings.Contains(code, "//featuretag:invoice\nfunc (s *server) CreateInvoice") {
+		t.Errorf("handler not labeled:\n%s", code)
+	}
+	cfg, err := featuretag.LoadOptions(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.Features, ",") != "invoice" || strings.Join(cfg.EntryPkgs, ",") != "handler/*/*" {
+		t.Errorf("features = %v, entry_pkgs = %v", cfg.Features, cfg.EntryPkgs)
 	}
 
-	// Press 'm' -> toggles Guided <-> One-Shot mode!
-	if m.oneShotMode {
-		t.Fatal("expected Guided mode initially")
-	}
-	sendKey(m, "m")
-	if !m.oneShotMode {
-		t.Fatal("expected One-Shot mode after pressing 'm'")
-	}
-
-	// Verify View() renders cleanly without panicking.
-	view := m.View()
-	if !strings.Contains(view, "grpc.BillingServer") || !strings.Contains(view, "One-Shot") {
-		t.Errorf("unexpected view output:\n%s", view)
+	// The next run goes straight to what is still unlabeled.
+	m = start(t, dir, Config{AgentPref: "none"})
+	if m.step != stepServices || len(m.services) != 1 || m.services[0].group.Receiver != "UserServer" {
+		t.Fatalf("step = %d, services = %+v", m.step, m.services)
 	}
 }
 
-func TestTUIReviewInlineEditAndBlastHandoff(t *testing.T) {
-	dir := t.TempDir()
-	files := map[string]string{
-		"go.mod": "module revmod\n\ngo 1.26.0\n",
-		"grpc/billing.go": `package grpc
-type BillingServer struct{}
-func (s *BillingServer) PayInvoice() {}
-`,
-	}
-	for rel, body := range files {
-		p := filepath.Join(dir, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+func TestWizardAgentNotFoundStillSetsUp(t *testing.T) {
+	lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	defer func() { lookPath = exec.LookPath }()
 
+	dir := module(t)
+	// Choosing an agent that is not installed is allowed.
 	opts := featuretag.DefaultOptions()
 	opts.Dir = dir
-	opts.RequireTicket = true
-	m, err := NewModel(Config{Opts: opts, InitialTab: TabAnnotate, AgentPref: "none"})
+	m, err := NewModel(Config{Opts: opts, AgentPref: "auto"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	disc, err := featuretag.Discover(opts)
-	if err != nil {
-		t.Fatal(err)
+	m.Update(m.cmdDiscover()())
+	if m.step != stepAgent || !strings.Contains(m.View(), "not found") {
+		t.Fatalf("step = %d:\n%s", m.step, m.View())
 	}
-	m.Update(msgDiscovered{disc: disc})
-
-	dossiers := []featuretag.MethodDossier{
-		{EntryMethod: disc.Services[0].Methods[0]},
+	press(m, "enter")
+	m.folders.SetValue("handler/...")
+	press(m, "enter")
+	press(m, "enter")
+	if m.step != stepDone || !strings.Contains(strings.Join(m.done, "\n"), "not found") {
+		t.Fatalf("step = %d, done = %v, err = %q", m.step, m.done, m.errMsg)
 	}
-	props := []agent.MethodProposal{
-		{
-			FuncName:   "(*grpc.BillingServer).PayInvoice",
-			ServiceID:  "grpc.BillingServer",
-			File:       "grpc/billing.go",
-			FuncLine:   3,
-			Tags:       []string{"billing"},
-			Confidence: "high",
-			Rationale:  "Handles payment",
-		},
+	if got := read(t, filepath.Join(dir, "CLAUDE.md")); !strings.Contains(got, "featuretag") {
+		t.Errorf("rule not installed: %s", got)
 	}
-	m.Update(msgClassifyDone{dossiers: dossiers, proposals: props})
-
-	if m.stage != stageReview {
-		t.Fatalf("expected stageReview, got %v", m.stage)
-	}
-	// Inline edit ('e') -> add payment tag and PAY-777 ticket -> Enter!
-	sendKey(m, "e")
-	m.editTagInput.SetValue("billing,payment")
-	sendKey(m, "tab")
-	m.editTktInput.SetValue("PAY-777")
-	sendKey(m, "enter")
-
-	if !strings.Contains(m.reviewItems[0].diff, "+//featuretag:billing,payment // PAY-777") {
-		t.Fatalf("expected updated AST diff preview, got:\n%s", m.reviewItems[0].diff)
-	}
-
-	// Execute apply command synchronously and verify file was updated.
-	applyCmd := m.cmdApplyAcceptedProposals()
-	if applyCmd == nil {
-		t.Fatalf("expected non-nil applyCmd, errMsg=%q", m.errMsg)
-	}
-
-	// Test Blast -> Annotate handoff ('a' key on TabBlast with unannotated caller).
-	m.tab = TabBlast
-	m.loading = false
-	m.Update(msgBlastReady{
-		report: &featuretag.BlastReport{
-			Target: "diff",
-			Unannotated: []featuretag.UnannotatedCaller{
-				{Func: "(*grpc.BillingServer).PayInvoice", File: "grpc/billing.go", Line: 3, InEntryPkgs: true},
-			},
-		},
-	})
-	sendKey(m, "a")
-	if m.tab != TabAnnotate || !m.selectedMethods["(*grpc.BillingServer).PayInvoice"] {
-		t.Fatalf("expected Blast 'a' shortcut to jump to TabAnnotate with PayInvoice selected")
+	if _, err := os.Stat(filepath.Join(dir, ".agents")); err == nil {
+		t.Error("installed Antigravity files although Claude Code was picked")
 	}
 }
